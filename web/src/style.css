@@ -36,9 +36,10 @@ small, .muted { color: var(--muted); }
 .status { margin: 0; font-weight: 600; color: var(--accent); }
 blockquote { margin: 0.5rem 0; padding-left: 0.8rem; border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-textarea { width: 100%; padding: 0.6rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+textarea, input[type='text'] { width: 100%; padding: 0.6rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 button { padding: 0.5rem 1rem; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
+button.secondary { background: #fff; color: var(--accent); }
 button.example { display: block; width: 100%; margin-bottom: 0.5rem; background: #fff; color: var(--text); border-color: var(--line); text-align: left; }
 
 .counts { display: flex; flex-wrap: wrap; gap: 1rem; }
@@ -51,6 +52,14 @@ th:first-child { font-weight: normal; text-align: left; }
 .message { margin-bottom: 0.8rem; padding: 0.8rem; border: 1px solid var(--line); border-radius: 6px; }
 .message h3 { margin-top: 0; }
 .message p { margin: 0 0 0.4rem; }
+.message.off .body, .message.off strong { opacity: 0.5; }
+.message .toggle { display: block; margin-bottom: 0.4rem; }
+fieldset.message { margin: 0 0 0.8rem; }
+form label { display: block; margin-bottom: 0.5rem; }
+form button + button { margin-left: 0.5rem; }
+form button.example { margin-left: 0; }
+.warning { display: flex; gap: 0.6rem; margin: 1rem 0; }
+.too-long { color: #b3261e; font-weight: 600; }
 .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } }

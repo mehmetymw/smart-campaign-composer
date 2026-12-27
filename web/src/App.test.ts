@@ -14,6 +14,7 @@ const draft: Campaign = {
   unsupported: [],
   version: 1,
   blockers: [],
+  warnings: [],
   preview: {
     description: ['Şehri İstanbul olanlar', 'Son 30 günde alışveriş yapmayanlar'],
     channels: ['sms', 'email'],
@@ -22,8 +23,8 @@ const draft: Campaign = {
   content: {
     salutation: 'Değerli müşterimiz',
     messages: [
-      { channel: 'sms', body: 'SMS metni' },
-      { channel: 'email', subject: 'E-posta konusu', body: 'E-posta metni' },
+      { channel: 'sms', body: 'SMS metni', max_length: 160 },
+      { channel: 'email', subject: 'E-posta konusu', body: 'E-posta metni', max_length: 80 },
     ],
   },
 }
@@ -47,7 +48,8 @@ let server: {
   stats: Stats
   list: () => Campaign[]
   create: () => Response
-  approve: () => Response
+  approve: () => Response | Promise<Response>
+  edit: () => Response | Promise<Response>
   /** Addresses that get this answer instead. */
   broken: { [url: string]: () => Response }
 }
@@ -55,6 +57,7 @@ const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
   if (server.broken[url]) return server.broken[url]()
   if (url === '/api/campaigns/c1/approve') return server.approve()
   if (init?.method === 'POST') return server.create()
+  if (init?.method === 'PATCH' && url === '/api/campaigns/c1') return server.edit()
   if (url === '/api/config') return Response.json(server.config)
   if (url === '/api/campaigns') return Response.json(server.list())
   if (url === '/api/campaigns/c1') return Response.json(server.campaign)
@@ -71,6 +74,7 @@ beforeEach(() => {
     list: () => [],
     create: () => Response.json(preparing, { status: 201 }),
     approve: () => Response.json((server.campaign = approved)),
+    edit: () => Response.json(server.campaign),
     broken: {},
   }
   fetchStub.mockClear()
@@ -89,8 +93,17 @@ async function open(hash: string) {
   await vi.advanceTimersByTimeAsync(0)
   return page
 }
+type Page = Awaited<ReturnType<typeof open>>
 
 const requests = (url: string) => fetchStub.mock.calls.filter(([called]) => called === url)
+const sentBodies = (method: string, url: string) =>
+  requests(url).filter(([, init]) => init?.method === method).map(([, init]) => JSON.parse(init!.body as string))
+const approvals = () => sentBodies('POST', '/api/campaigns/c1/approve')
+const edits = () => sentBodies('PATCH', '/api/campaigns/c1')
+
+const button = (page: Page, text: string) => page.findAll('main button').find((b) => b.text() === text)!
+const approveButton = (page: Page) => button(page, 'Onayla ve gönder')
+const isDisabled = (control: { element: Element }) => control.element.matches(':disabled')
 
 async function submitExample() {
   const page = await open('#/')
@@ -165,10 +178,14 @@ test('shows HTML from the LLM as text', async () => {
   const html = '<img src="x" onerror="alert(1)">'
   server.campaign = {
     ...draft,
-    content: { salutation: html, messages: [{ channel: 'email', subject: html, body: html }] },
+    content: { salutation: html, messages: [{ channel: 'email', subject: html, body: html, max_length: 80 }] },
   }
   const page = await open('#/campaigns/c1')
   expect(page.text().split(html)).toHaveLength(4) // salutation, subject and body
+  expect(page.find('img').exists()).toBe(false)
+
+  await button(page, 'İçeriği düzenle').trigger('click')
+  for (const label of ['Konu', 'Metin', 'Hitap']) expect(field(page, label).element.value).toBe(html)
   expect(page.find('img').exists()).toBe(false)
 })
 
@@ -221,13 +238,10 @@ test.each([true, false])('mock notice when mock is %s', async (mock) => {
 test('approving sends the shown version and then shows the sending counts', async () => {
   server.campaign = { ...draft, version: 3 }
   const page = await open('#/campaigns/c1')
-  await page.find('main button').trigger('click')
+  await approveButton(page).trigger('click')
   await vi.advanceTimersByTimeAsync(0)
 
-  const approvals = requests('/api/campaigns/c1/approve')
-  expect(approvals).toHaveLength(1)
-  expect(approvals[0]![1]!.method).toBe('POST')
-  expect(JSON.parse(approvals[0]![1]!.body as string)).toEqual({ version: 3 })
+  expect(approvals()).toEqual([{ version: 3, accepted_warnings: [] }])
   expect(cells(page)).toEqual(expect.arrayContaining(['340', '12', '367']))
   expect(page.find('main button').exists()).toBe(false)
 })
@@ -237,13 +251,15 @@ test('a refused approval shows the reason and the new counts, which can be appro
   const page = await open('#/campaigns/c1')
   server.campaign = { ...draft, version: 2, preview: { ...draft.preview!, audience: { total: 430, sms: 351, email: 366 } } }
   server.approve = () => Response.json({ error: 'Kişi sayıları değişti.' }, { status: 409 })
-  await page.find('main button').trigger('click')
+  await approveButton(page).trigger('click')
   await vi.advanceTimersByTimeAsync(0)
   for (const part of ['Kişi sayıları değişti.', '430', '351', '366']) expect(page.text()).toContain(part)
 
-  await page.find('main button').trigger('click')
-  const bodies = requests('/api/campaigns/c1/approve').map(([, init]) => JSON.parse(init!.body as string))
-  expect(bodies).toEqual([{ version: 1 }, { version: 2 }])
+  await approveButton(page).trigger('click')
+  expect(approvals()).toEqual([
+    { version: 1, accepted_warnings: [] },
+    { version: 2, accepted_warnings: [] },
+  ])
 })
 
 test('shows the sending counts when the campaign started but the answer was lost', async () => {
@@ -252,7 +268,7 @@ test('shows the sending counts when the campaign started but the answer was lost
     server.campaign = approved
     throw new TypeError('Failed to fetch')
   }
-  await page.find('main button').trigger('click')
+  await approveButton(page).trigger('click')
   await vi.advanceTimersByTimeAsync(0)
   expect(cells(page)).toContain('340')
   expect(page.find('[role=alert]').exists()).toBe(false)
@@ -263,14 +279,15 @@ test('a blocked draft shows why it cannot be approved', async () => {
   server.campaign = { ...draft, blockers: ['Mesaj alacak kimse yok.'] }
   const page = await open('#/campaigns/c1')
   expect(page.text()).toContain('Mesaj alacak kimse yok.')
-  expect(page.find('main button').attributes()).toHaveProperty('disabled')
+  expect(isDisabled(approveButton(page))).toBe(true)
 })
 
-test.each(['preparing', 'stopped', 'failed', 'approved'] as const)('no approve button when %s', async (status) => {
+test.each(['preparing', 'stopped', 'failed', 'approved'] as const)('no approving or editing when %s', async (status) => {
   server.campaign = { ...draft, status }
   const page = await open('#/campaigns/c1')
   expect(page.find('main').text()).toContain(draft.request)
   expect(page.find('main button').exists()).toBe(false)
+  expect(page.find('main input').exists()).toBe(false)
 })
 
 test('sending counts are refreshed until everything is finished', async () => {
@@ -348,7 +365,314 @@ test.each(parts)('$part: stops asking when the campaign is not found', async ({ 
   expect(requests(url)).toHaveLength(1)
 })
 
+// ICR-5, ICR-10, ONY-2
+test('saving sends the typed texts, shows the saved campaign and lets its version be approved', async () => {
+  const page = await openForm()
+  await field(page, 'Metin', 'SMS').setValue('Yeni SMS')
+  await field(page, 'Konu').setValue('Yeni konu')
+  await field(page, 'Metin', 'E-posta').setValue('Yeni e-posta')
+  await field(page, 'Hitap').setValue('Sevgili dostumuz')
+  // Different from what was typed, to see that the answer is shown.
+  server.campaign = withTexts({ version: 2 }, 'Kayıtlı SMS', 'Kayıtlı hitap')
+  await save(page)
+
+  expect(edits()).toEqual([{
+    version: 1,
+    salutation: 'Sevgili dostumuz',
+    messages: [
+      { channel: 'sms', subject: '', body: 'Yeni SMS' },
+      { channel: 'email', subject: 'Yeni konu', body: 'Yeni e-posta' },
+    ],
+  }])
+  expect(page.find('main form').exists()).toBe(false)
+  for (const text of ['Kayıtlı SMS', 'Kayıtlı hitap']) expect(page.find('main').text()).toContain(text)
+
+  await approveButton(page).trigger('click')
+  expect(approvals()).toEqual([{ version: 2, accepted_warnings: [] }])
+})
+
+test('cancelling discards what was typed', async () => {
+  const page = await openForm()
+  await field(page, 'Metin', 'SMS').setValue('Vazgeçilen metin')
+  await button(page, 'Vazgeç').trigger('click')
+  expect(page.find('main').text()).toContain('SMS metni')
+  expect(page.find('main').text()).not.toContain('Vazgeçilen metin')
+  expect(isDisabled(approveButton(page))).toBe(false)
+
+  await button(page, 'İçeriği düzenle').trigger('click')
+  expect(field(page, 'Metin', 'SMS').element.value).toBe('SMS metni')
+  expect(edits()).toEqual([])
+})
+
+// ICR-10, ICR-12
+test('an invalid text is saved, shows what to correct and can be edited again', async () => {
+  const blocker = 'SMS metni 11 karakter kısaltılmalı.'
+  const long = 'a'.repeat(171)
+  const page = await openForm()
+  await field(page, 'Metin', 'SMS').setValue(long)
+  server.campaign = withTexts({ version: 2, blockers: [blocker] }, long)
+  await save(page)
+  expect(page.find('main').text()).toContain(blocker)
+  expect(isDisabled(approveButton(page))).toBe(true)
+
+  await button(page, 'İçeriği düzenle').trigger('click')
+  expect(field(page, 'Metin', 'SMS').element.value).toBe(long)
+})
+
+// ICR-1, ICR-2, ICR-4: the same count as on the server, or the marketer shortens the text in vain.
+test.each([
+  { name: 'plain text', channel: 'SMS', text: 'ğüşİıöç', salutation: 'Dostum', count: '7 / 160' },
+  { name: 'the salutation for every variable', channel: 'SMS', text: '{{first_name}}, {{first_name}}!', salutation: 'Dostum', count: '15 / 160' },
+  { name: 'an emoji as one character', channel: 'SMS', text: '🎉🎉', salutation: 'Dostum', count: '2 / 160' },
+  { name: 'dollar signs in the salutation', channel: 'SMS', text: '{{first_name}}', salutation: 'A$$', count: '3 / 160' },
+  { name: 'the subject of an e-mail', channel: 'E-posta', text: '{{first_name}} 🎉', salutation: 'Dostum', count: '8 / 80' },
+])('counts $name', async ({ channel, text, salutation, count }) => {
+  const page = await openForm()
+  await field(page, channel === 'SMS' ? 'Metin' : 'Konu', channel).setValue(text)
+  await field(page, 'Hitap').setValue(salutation)
+  expect(counter(page, channel).text()).toBe(`${count} karakter`)
+})
+
+// ICR-1, ICR-12
+test.each([
+  { channel: 'SMS', label: 'Metin', limit: 160 },
+  { channel: 'E-posta', label: 'Konu', limit: 80 },
+])('marks a too long text for $channel before it is saved', async ({ channel, label, limit }) => {
+  const page = await openForm()
+  await field(page, label, channel).setValue('a'.repeat(limit))
+  expect(counter(page, channel).classes()).not.toContain('too-long')
+  await field(page, label, channel).setValue('a'.repeat(limit + 1))
+  expect(counter(page, channel).classes()).toContain('too-long')
+  expect(edits()).toEqual([])
+})
+
+// K-035: editing in two tabs
+test('a save refused because of another tab keeps the typed text until the current version is opened', async () => {
+  const page = await openForm()
+  await field(page, 'Metin', 'SMS').setValue('Benim metnim')
+  server.campaign = withTexts({ version: 2 }, 'Diğer sekmenin metni')
+  server.edit = () => Response.json({ error: 'Kampanya siz bakarken değişti.' }, { status: 409 })
+  await save(page)
+  expect(page.find('main [role=alert]').text()).toBe('Kampanya siz bakarken değişti.')
+  expect(field(page, 'Metin', 'SMS').element.value).toBe('Benim metnim')
+  expect(isDisabled(approveButton(page))).toBe(true)
+
+  await page.find('main form button[type=button]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(page.find('main').text()).toContain('Diğer sekmenin metni')
+  expect(page.find('main [role=alert]').exists()).toBe(false)
+  await approveButton(page).trigger('click')
+  expect(approvals()).toEqual([{ version: 2, accepted_warnings: [] }])
+})
+
+// K-035: after a lost connection the page reads the campaign again, also under an open form.
+test('a save has the version on which typing began, although a newer one was read meanwhile', async () => {
+  const page = await open('#/campaigns/c1')
+  server.approve = failures[0]!.answer
+  server.broken = { '/api/campaigns/c1': failures[0]!.answer }
+  await approveButton(page).trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  await button(page, 'İçeriği düzenle').trigger('click')
+  await field(page, 'Metin', 'SMS').setValue('Benim metnim')
+
+  server.broken = {}
+  server.campaign = withTexts({ version: 2 }, 'Diğer sekmenin metni')
+  const readsBefore = requests('/api/campaigns/c1').length
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(requests('/api/campaigns/c1').length).toBeGreaterThan(readsBefore)
+  expect(field(page, 'Metin', 'SMS').element.value).toBe('Benim metnim')
+  await save(page)
+  expect(edits().map((edit) => edit.version)).toEqual([1])
+})
+
+test.each(failures)('a save can be repeated when $failure at first', async ({ answer }) => {
+  const page = await openForm()
+  await field(page, 'Metin', 'SMS').setValue('Benim metnim')
+  server.edit = answer
+  await save(page)
+  expect(page.find('main [role=alert]').exists()).toBe(true)
+  expect(field(page, 'Metin', 'SMS').element.value).toBe('Benim metnim')
+
+  server.edit = () => Response.json(withTexts({ version: 2 }, 'Benim metnim'))
+  await save(page)
+  expect(edits()).toHaveLength(2)
+  expect(edits()[1]).toEqual(edits()[0])
+  expect(page.find('main form').exists()).toBe(false)
+  expect(page.find('main [role=alert]').exists()).toBe(false)
+})
+
+// ONY-2
+test('nothing can be approved while a change is typed or saved', async () => {
+  const page = await openForm()
+  expect(isDisabled(approveButton(page))).toBe(true)
+
+  let answer!: (response: Response) => void
+  server.edit = () => new Promise((resolve) => (answer = resolve))
+  await save(page)
+  expect(isDisabled(approveButton(page))).toBe(true)
+  // Whatever is typed or sent now would be lost.
+  for (const control of [field(page, 'Metin', 'SMS'), field(page, 'Hitap'), button(page, 'Kaydet')]) {
+    expect(isDisabled(control)).toBe(true)
+  }
+  answer(Response.json({ ...draft, version: 2 }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(isDisabled(approveButton(page))).toBe(false)
+
+  await toggle(page, 'SMS', false)
+  expect(isDisabled(approveButton(page))).toBe(true)
+  expect(isDisabled(channelBox(page, 'E-posta'))).toBe(true)
+})
+
+test('nothing can be changed while the approval is sent', async () => {
+  const page = await open('#/campaigns/c1')
+  server.approve = () => new Promise(() => {})
+  await approveButton(page).trigger('click')
+  for (const control of [approveButton(page), button(page, 'İçeriği düzenle'), channelBox(page, 'SMS')]) {
+    expect(isDisabled(control)).toBe(true)
+  }
+})
+
+// KAN-2, KIT-9
+test('a channel can be turned off and on again', async () => {
+  const page = await open('#/campaigns/c1')
+  const audience = { total: 367, sms: 0, email: 367 }
+  server.campaign = { ...draft, version: 2, preview: { ...draft.preview!, channels: ['email'], audience } }
+  await toggle(page, 'SMS', false)
+  expect(edits()).toEqual([{ version: 1, channels: ['email'] }])
+  expect(page.findAll('dd').map((count) => count.text())).toEqual(['367', '0', '367'])
+  expect(channelBox(page, 'SMS').element.checked).toBe(false)
+
+  server.campaign = { ...draft, version: 3 }
+  await toggle(page, 'SMS', true)
+  expect(edits()[1]).toEqual({ version: 2, channels: ['sms', 'email'] })
+  expect(page.findAll('dd').map((count) => count.text())).toEqual(['431', '352', '367'])
+  expect(channelBox(page, 'SMS').element.checked).toBe(true)
+})
+
+// KAN-2, ONY-6
+test('only the written channel is offered, and turning it off blocks the approval', async () => {
+  const smsOnly = { ...draft.content!, messages: [draft.content!.messages[0]!] }
+  server.campaign = { ...draft, content: smsOnly, preview: { ...draft.preview!, channels: ['sms'] } }
+  const page = await open('#/campaigns/c1')
+  expect(page.findAll('main input[type=checkbox]')).toHaveLength(1)
+
+  server.campaign = {
+    ...server.campaign, version: 2, blockers: ['Hiç kanal seçili değil.'], preview: { ...draft.preview!, channels: [] },
+  }
+  await toggle(page, 'SMS', false)
+  expect(edits()).toEqual([{ version: 1, channels: [] }])
+  expect(page.find('main').text()).toContain('Hiç kanal seçili değil.')
+  expect(isDisabled(approveButton(page))).toBe(true)
+})
+
+test.each<{ name: string; current: Campaign; answer: () => Response }>([
+  { name: 'the API cannot be reached', current: draft, answer: failures[0]!.answer },
+  {
+    name: 'another tab has turned off the other channel',
+    current: { ...draft, version: 2, preview: { ...draft.preview!, channels: ['sms'] } },
+    answer: () => Response.json({ error: 'Kampanya siz bakarken değişti.' }, { status: 409 }),
+  },
+])('a channel stays as it is on the server when $name', async ({ current, answer }) => {
+  const page = await open('#/campaigns/c1')
+  server.campaign = current
+  server.edit = answer
+  await toggle(page, 'SMS', false)
+  expect(page.find('main [role=alert]').exists()).toBe(true)
+  expect(channelBox(page, 'SMS').element.checked).toBe(true)
+  expect(channelBox(page, 'E-posta').element.checked).toBe(current.preview!.channels.includes('email'))
+
+  await toggle(page, 'SMS', false)
+  expect(edits()[1].version).toBe(current.version)
+})
+
+test('the error of a failed change is gone when the campaign has started', async () => {
+  const page = await open('#/campaigns/c1')
+  server.edit = failures[0]!.answer
+  await toggle(page, 'SMS', false)
+  await approveButton(page).trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(cells(page)).toContain('340')
+  expect(page.find('main [role=alert]').exists()).toBe(false)
+})
+
+const warnings = [
+  { id: 'changed_percentage:sms', message: 'SMS: Mesajdaki oran istektekinden farklı.' },
+  { id: 'changed_percentage:email', message: 'E-posta: Mesajdaki oran istektekinden farklı.' },
+]
+
+// ICR-7, ICR-8, K-037
+test('every warning has to be accepted on its own before approving', async () => {
+  server.campaign = { ...draft, warnings }
+  const page = await open('#/campaigns/c1')
+  expect(isDisabled(approveButton(page))).toBe(true)
+  await box(page, warnings[0]!.message).setValue(true)
+  expect(isDisabled(approveButton(page))).toBe(true)
+  await box(page, warnings[1]!.message).setValue(true)
+  expect(isDisabled(approveButton(page))).toBe(false)
+  await box(page, warnings[0]!.message).setValue(false)
+  expect(isDisabled(approveButton(page))).toBe(true)
+
+  await box(page, warnings[0]!.message).setValue(true)
+  await approveButton(page).trigger('click')
+  expect(approvals()).toHaveLength(1)
+  expect(new Set(approvals()[0].accepted_warnings)).toEqual(new Set(warnings.map((w) => w.id)))
+})
+
+// ONY-2, K-037: the same warning may be about another percentage now.
+test.each<{ change: string; act: (page: Page) => Promise<void> }>([
+  { change: 'a refused approval', act: (page) => approveButton(page).trigger('click') },
+  { change: 'an edit', act: (page) => toggle(page, 'E-posta', false) },
+])('a warning has to be accepted again after $change brings a new version', async ({ act }) => {
+  server.campaign = { ...draft, warnings: [warnings[0]!] }
+  const page = await open('#/campaigns/c1')
+  await box(page, warnings[0]!.message).setValue(true)
+  server.campaign = { ...server.campaign, version: 2 }
+  server.approve = () => Response.json({ error: 'Kişi sayıları değişti.' }, { status: 409 })
+  await act(page)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(box(page, warnings[0]!.message).element.checked).toBe(false)
+  expect(isDisabled(approveButton(page))).toBe(true)
+})
+
+/** The draft with another SMS text and salutation. */
+function withTexts(changes: Partial<Campaign>, sms: string, salutation = draft.content!.salutation): Campaign {
+  const [first, ...others] = draft.content!.messages
+  return { ...draft, ...changes, content: { salutation, messages: [{ ...first!, body: sms }, ...others] } }
+}
+
+async function openForm() {
+  const page = await open('#/campaigns/c1')
+  await button(page, 'İçeriği düzenle').trigger('click')
+  return page
+}
+
+async function save(page: Page) {
+  await page.find('main form').trigger('submit')
+  await vi.advanceTimersByTimeAsync(0)
+}
+
+async function toggle(page: Page, channel: string, on: boolean) {
+  await channelBox(page, channel).setValue(on)
+  await vi.advanceTimersByTimeAsync(0)
+}
+
+/** The part of the form for a channel, or the whole form. */
+const formPart = (page: Page, channel?: string) =>
+  channel ? page.findAll('fieldset').find((part) => part.find('legend').text() === channel)! : page.find('main form')
+
+const field = (page: Page, label: string, channel?: string) =>
+  formPart(page, channel).findAll('label').find((l) => l.text().startsWith(label))!
+    .find<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+
+const counter = (page: Page, channel: string) =>
+  formPart(page, channel).findAll('p').find((p) => p.text().includes('karakter'))!
+
+/** The checkbox with this text next to it. */
+const box = (page: Page, text: string) =>
+  page.findAll('main label').find((label) => label.text().includes(text))!.find<HTMLInputElement>('input[type=checkbox]')
+const channelBox = (page: Page, channel: string) => box(page, `${channel} gönder`)
+
 /** Texts of the table cells with the sending counts. */
-function cells(page: Awaited<ReturnType<typeof open>>) {
+function cells(page: Page) {
   return page.findAll('td').map((cell) => cell.text())
 }

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { approveCampaign, getCampaign, type ApiError, type Campaign } from './api'
+import CampaignContent from './CampaignContent.vue'
 import { channelLabels, statusLabels } from './labels'
 import SendingStatus from './SendingStatus.vue'
 
@@ -13,6 +14,20 @@ const campaign = ref<Campaign>()
 const error = ref('')
 const approving = ref(false)
 const approvalError = ref<ApiError>()
+// While a change is being typed or saved, the campaign on the screen is not what would be approved.
+const editing = ref(false)
+const acceptedWarnings = ref<string[]>([])
+const canApprove = computed(() => {
+  const { blockers, warnings } = campaign.value!
+  return (
+    !approving.value &&
+    !editing.value &&
+    blockers.length === 0 &&
+    warnings.every((warning) => acceptedWarnings.value.includes(warning.id))
+  )
+})
+// A warning is accepted for the version on the screen only.
+watch(() => campaign.value?.version, () => (acceptedWarnings.value = []))
 let timer: ReturnType<typeof setTimeout> | undefined
 let closed = false
 
@@ -39,7 +54,7 @@ async function approve() {
   approving.value = true
   approvalError.value = undefined
   try {
-    campaign.value = await approveCampaign(props.id, campaign.value!.version)
+    campaign.value = await approveCampaign(props.id, campaign.value!.version, acceptedWarnings.value)
     emit('loaded')
   } catch (e) {
     approvalError.value = e as ApiError
@@ -48,6 +63,11 @@ async function approve() {
   } finally {
     approving.value = false
   }
+}
+
+function changed(updated: Campaign) {
+  campaign.value = updated
+  approvalError.value = undefined
 }
 
 onMounted(load)
@@ -82,21 +102,19 @@ onUnmounted(() => {
         <div><dt>SMS alacak</dt><dd>{{ campaign.preview.audience.sms }}</dd></div>
         <div><dt>E-posta alacak</dt><dd>{{ campaign.preview.audience.email }}</dd></div>
       </dl>
-      <p>Kanal: {{ campaign.preview.channels.map((c) => channelLabels[c]).join(' ve ') }}</p>
+      <p>Kanal: {{ campaign.preview.channels.map((c) => channelLabels[c]).join(' ve ') || 'seçili değil' }}</p>
       <p class="muted">Seçili kanallardan hiçbirine izni olmayanlar sayılmaz.</p>
     </section>
 
-    <section v-if="campaign.content">
-      <h2>İçerik</h2>
-      <div v-for="message in campaign.content.messages" :key="message.channel" class="message">
-        <h3>{{ channelLabels[message.channel] }}</h3>
-        <p v-if="message.subject"><strong>{{ message.subject }}</strong></p>
-        <p class="body">{{ message.body }}</p>
-      </div>
-      <p class="muted">
-        Adı kullanılamayan kişilere şöyle seslenilir: <strong>{{ campaign.content.salutation }}</strong>
-      </p>
-    </section>
+    <CampaignContent
+      v-if="campaign.content"
+      :campaign="campaign"
+      :content="campaign.content"
+      :disabled="approving"
+      @changed="changed"
+      @reload="load"
+      @editing="editing = $event"
+    />
     <p v-else-if="campaign.status === 'preparing'" class="muted">Hazırlanıyor…</p>
 
     <!-- If only the answer was lost, the approval itself has worked. -->
@@ -105,7 +123,12 @@ onUnmounted(() => {
     </p>
     <section v-if="campaign.status === 'draft'">
       <p v-for="blocker in campaign.blockers" :key="blocker" class="notice">{{ blocker }}</p>
-      <button type="button" :disabled="approving || campaign.blockers.length > 0" @click="approve">
+      <label v-for="warning in campaign.warnings" :key="warning.id" class="notice warning">
+        <input v-model="acceptedWarnings" type="checkbox" :value="warning.id" :disabled="approving || editing" />
+        <span>{{ warning.message }} <strong>Kontrol ettim, kabul ediyorum.</strong></span>
+      </label>
+      <p v-if="editing" class="muted">Onaylamak için önce düzenlemeyi bitirin.</p>
+      <button type="button" :disabled="!canApprove" @click="approve">
         Onayla ve gönder
       </button>
     </section>

@@ -35,6 +35,8 @@ export interface Campaign extends CampaignSummary {
   unsupported: { text: string; message: string }[]
   version: number
   blockers: string[]
+  /** Each one has to be accepted by its id to approve this version. */
+  warnings: { id: string; message: string }[]
   preview: {
     description: string[]
     channels: Channel[]
@@ -42,8 +44,23 @@ export interface Campaign extends CampaignSummary {
   } | null
   content: {
     salutation: string
-    messages: { channel: Channel; subject?: string; body: string }[]
+    messages: Message[]
   } | null
+}
+
+export interface Message {
+  channel: Channel
+  subject?: string
+  body: string
+  /** Limit in characters for the body of an SMS and the subject of an e-mail. */
+  max_length: number
+}
+
+/** What is left out stays as it is. */
+export interface CampaignEdit {
+  salutation?: string
+  messages?: { channel: Channel; subject: string; body: string }[]
+  channels?: Channel[]
 }
 
 export const getConfig = () => request<Config>('/api/config')
@@ -51,8 +68,10 @@ export const listCampaigns = () => request<CampaignSummary[]>('/api/campaigns')
 export const getCampaign = (id: string) => request<Campaign>(`/api/campaigns/${encodeURIComponent(id)}`)
 export const getStats = (id: string) => request<Stats>(`/api/campaigns/${encodeURIComponent(id)}/stats`)
 export const createCampaign = (text: string) => post<Campaign>('/api/campaigns', { request: text })
-export const approveCampaign = (id: string, version: number) =>
-  post<Campaign>(`/api/campaigns/${encodeURIComponent(id)}/approve`, { version })
+export const approveCampaign = (id: string, version: number, acceptedWarnings: string[]) =>
+  post<Campaign>(`/api/campaigns/${encodeURIComponent(id)}/approve`, { version, accepted_warnings: acceptedWarnings })
+export const editCampaign = (id: string, version: number, edit: CampaignEdit) =>
+  send<Campaign>('PATCH', `/api/campaigns/${encodeURIComponent(id)}`, { version, ...edit })
 
 /** The message can be shown to the user. */
 export class ApiError extends Error {
@@ -65,9 +84,11 @@ export class ApiError extends Error {
   }
 }
 
-const post = <T>(url: string, body: unknown) =>
+const post = <T>(url: string, body: unknown) => send<T>('POST', url, body)
+
+const send = <T>(method: string, url: string, body: unknown) =>
   request<T>(url, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
