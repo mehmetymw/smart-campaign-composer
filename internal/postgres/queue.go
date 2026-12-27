@@ -137,13 +137,16 @@ func (s *Store) ReserveSlot(ctx context.Context, channel domain.Channel) (app.Sl
 	asked := time.Now()
 	// All requests of a channel change this row one after another. Waiting for the disk each time
 	// would make them late. The price: a database crash may forget the last slots and give them out again.
-	var wait time.Duration
+	var (
+		start time.Time
+		wait  time.Duration
+	)
 	err = conn.QueryRow(ctx, `
 		UPDATE send_slots
 		SET next_at = greatest(next_at, clock_timestamp()) + $2::interval
 		FROM (SELECT set_config('synchronous_commit', 'off', true)) AS this_transaction
 		WHERE channel = $1 AND paused_until <= clock_timestamp()
-		RETURNING next_at - $2::interval - clock_timestamp()`, channel, slotInterval).Scan(&wait)
+		RETURNING next_at - $2::interval, next_at - $2::interval - clock_timestamp()`, channel, slotInterval).Scan(&start, &wait)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Slot{}, false, nil
 	}
@@ -152,7 +155,7 @@ func (s *Store) ReserveSlot(ctx context.Context, channel domain.Channel) (app.Sl
 	}
 	// The database calculated the wait at some point between asked and now. The slot is a bit
 	// shorter for that, so the request is on time either way.
-	return app.Slot{Start: time.Now().Add(wait), End: asked.Add(wait + slotLength)}, true, nil
+	return app.Slot{Start: time.Now().Add(wait), End: asked.Add(wait + slotLength), OutboxStart: start}, true, nil
 }
 
 func (s *Store) PauseChannel(ctx context.Context, channel domain.Channel, wait time.Duration) error {
@@ -161,12 +164,14 @@ func (s *Store) PauseChannel(ctx context.Context, channel domain.Channel, wait t
 	return err
 }
 
-func (s *Store) StartAttempt(ctx context.Context, claim app.Claim) (domain.Attempts, bool, error) {
+func (s *Store) StartAttempt(ctx context.Context, claim app.Claim, slot app.Slot) (domain.Attempts, bool, error) {
 	var (
 		attempts domain.Attempts
 		first    *time.Time
 		allowed  bool
 	)
+	// The worker waited by its own clock. If the clock of the database has jumped forward since,
+	// newer slots overlap with this one, so it is given up like any slot that was missed.
 	err := s.pool.QueryRow(ctx, `
 		UPDATE messages m
 		SET status = CASE
@@ -182,7 +187,7 @@ func (s *Store) StartAttempt(ctx context.Context, claim app.Claim) (domain.Attem
 		    first_attempt_at = CASE WHEN allowed THEN coalesce(m.first_attempt_at, now()) ELSE m.first_attempt_at END,
 		    available_at     = CASE WHEN allowed THEN now() + $4 ELSE now() END
 		FROM (
-			SELECT u.id AS user_id, s.channel, c.consent, c.consent AND s.paused_until <= now() AS allowed
+			SELECT u.id AS user_id, s.channel, c.consent, c.consent AND s.paused_until <= now() AND now() < $5 AS allowed
 			FROM users u
 			CROSS JOIN LATERAL (VALUES ('sms', u.sms_consent), ('email', u.email_consent)) AS c (channel, consent)
 			JOIN send_slots s ON s.channel = c.channel
@@ -190,7 +195,7 @@ func (s *Store) StartAttempt(ctx context.Context, claim app.Claim) (domain.Attem
 		WHERE m.id = $1 AND m.claim = $2 AND m.status = 'sending'
 		  AND now_is.user_id = m.user_id AND now_is.channel = m.channel
 		RETURNING m.attempts, m.first_attempt_at, m.maybe_accepted, allowed`,
-		claim.ID, claim.Number, app.ReasonNoConsent, claimPeriod).
+		claim.ID, claim.Number, app.ReasonNoConsent, claimPeriod, slot.OutboxStart.Add(slotLength)).
 		Scan(&attempts.Count, &first, &attempts.MaybeAccepted, &allowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Attempts{}, false, app.ErrClaimLost

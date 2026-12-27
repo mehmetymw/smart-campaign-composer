@@ -184,8 +184,8 @@ func TestPausedChannel(t *testing.T) {
 	if err := app.NewSender(outbox, provider).Send(t.Context(), queued); err != nil {
 		t.Fatal(err)
 	}
-	if outbox.started != 0 || len(provider.got) != 0 {
-		t.Errorf("got %d attempts and requests %+v, want none", outbox.started, provider.got)
+	if len(outbox.started) != 0 || len(provider.got) != 0 {
+		t.Errorf("got %d attempts and requests %+v, want none", len(outbox.started), provider.got)
 	}
 	if want := (result{status: app.Pending}); outbox.result != want {
 		t.Errorf("got %+v, want %+v", outbox.result, want)
@@ -193,6 +193,7 @@ func TestPausedChannel(t *testing.T) {
 }
 
 // K-040: a request that misses its slot does not leave and is no attempt. The message gets another slot.
+// K-054: the outbox is asked about the slot that it gave for this request.
 func TestMissedSlot(t *testing.T) {
 	message := queued
 	message.Attempts = domain.Attempts{Count: 1, First: time.Now().Add(-time.Hour)}
@@ -202,8 +203,11 @@ func TestMissedSlot(t *testing.T) {
 	if err := app.NewSender(outbox, provider).Send(t.Context(), message); err != nil {
 		t.Fatal(err)
 	}
-	if outbox.reserved != 2 || len(provider.got) != 1 {
-		t.Errorf("got %d slots and %d requests, want 2 slots and 1 request", outbox.reserved, len(provider.got))
+	if len(outbox.reserved) != 2 || len(provider.got) != 1 {
+		t.Errorf("got %d slots and %d requests, want 2 slots and 1 request", len(outbox.reserved), len(provider.got))
+	}
+	if !slices.Equal(outbox.started, outbox.reserved) {
+		t.Errorf("got attempts in the slots %v, want the reserved ones %v", outbox.started, outbox.reserved)
 	}
 	if !slices.Equal(outbox.cancelled, []time.Time{message.Attempts.First}) {
 		t.Errorf("got attempts taken back with first request at %v, want one, still at %v", outbox.cancelled, message.Attempts.First)
@@ -227,8 +231,8 @@ func TestShutdown(t *testing.T) {
 			if err := app.NewSender(outbox, provider).Send(ctx, queued); err != nil {
 				t.Fatal(err)
 			}
-			if outbox.started != 0 || len(provider.got) != 0 {
-				t.Errorf("got %d attempts and requests %+v, want none", outbox.started, provider.got)
+			if len(outbox.started) != 0 || len(provider.got) != 0 {
+				t.Errorf("got %d attempts and requests %+v, want none", len(outbox.started), provider.got)
 			}
 			if want := (result{status: app.Pending}); outbox.result != want {
 				t.Errorf("got %+v, want %+v so that another worker takes it at once", outbox.result, want)
@@ -286,8 +290,8 @@ type fakeOutbox struct {
 	slotLengths []time.Duration
 	startTakes  time.Duration
 
-	reserved  int
-	started   int
+	reserved  []app.Slot
+	started   []app.Slot
 	cancelled []time.Time
 	pauses    []pause
 	result    result
@@ -298,12 +302,14 @@ func (o *fakeOutbox) ReserveSlot(ctx context.Context, _ domain.Channel) (app.Slo
 		return app.Slot{}, false, err
 	}
 	length := time.Minute
-	if o.reserved < len(o.slotLengths) {
-		length = o.slotLengths[o.reserved]
+	if n := len(o.reserved); n < len(o.slotLengths) {
+		length = o.slotLengths[n]
 	}
-	o.reserved++
 	start := time.Now().Add(o.slotWait)
-	return app.Slot{Start: start, End: start.Add(length)}, true, nil
+	// The clock of the outbox is an hour ahead.
+	slot := app.Slot{Start: start, End: start.Add(length), OutboxStart: start.Add(time.Hour)}
+	o.reserved = append(o.reserved, slot)
+	return slot, true, nil
 }
 
 func (o *fakeOutbox) PauseChannel(ctx context.Context, channel domain.Channel, wait time.Duration) error {
@@ -311,8 +317,8 @@ func (o *fakeOutbox) PauseChannel(ctx context.Context, channel domain.Channel, w
 	return ctx.Err()
 }
 
-func (o *fakeOutbox) StartAttempt(ctx context.Context, _ app.Claim) (domain.Attempts, bool, error) {
-	o.started++
+func (o *fakeOutbox) StartAttempt(ctx context.Context, _ app.Claim, slot app.Slot) (domain.Attempts, bool, error) {
+	o.started = append(o.started, slot)
 	time.Sleep(o.startTakes)
 	return o.attempts, o.allowed, errors.Join(o.err, ctx.Err())
 }

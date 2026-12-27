@@ -74,6 +74,9 @@ type QueuedMessage struct {
 type Slot struct {
 	Start time.Time
 	End   time.Time
+	// OutboxStart is the start by the clock of the outbox, which all workers share. If that clock
+	// jumps while a worker waits, the slot is no longer the time that the others keep free.
+	OutboxStart time.Time
 }
 
 // Outbox records how a message is doing and when the next request may leave.
@@ -83,10 +86,10 @@ type Outbox interface {
 	ReserveSlot(ctx context.Context, channel domain.Channel) (Slot, bool, error)
 	// PauseChannel keeps all workers from sending on the channel for the given time.
 	PauseChannel(ctx context.Context, channel domain.Channel, wait time.Duration) error
-	// StartAttempt checks the consent and the pause right before sending, renews the claim and
-	// counts the attempt. It reports false if the message must not be sent now, and has then
-	// already ended it or put it back in the queue.
-	StartAttempt(ctx context.Context, claim Claim) (domain.Attempts, bool, error)
+	// StartAttempt checks the consent, the pause and whether the slot is still current right before
+	// sending, renews the claim and counts the attempt. It reports false if the message must not be
+	// sent now, and has then already ended it or put it back in the queue.
+	StartAttempt(ctx context.Context, claim Claim, slot Slot) (domain.Attempts, bool, error)
 	// CancelAttempt takes the started attempt back, the claim goes on. first is the time of the
 	// first request that has really left, or zero.
 	CancelAttempt(ctx context.Context, claim Claim, first time.Time) error
@@ -157,7 +160,7 @@ func (s *Sender) Send(ctx context.Context, m QueuedMessage) error {
 		if m.Attempts.UsedUp() || m.Attempts.Expired(time.Now()) {
 			return s.giveUp(ctx, m.Claim, m.Attempts)
 		}
-		attempts, allowed, err := s.outbox.StartAttempt(ctx, m.Claim)
+		attempts, allowed, err := s.outbox.StartAttempt(ctx, m.Claim, slot)
 		if err != nil {
 			return fmt.Errorf("start attempt: %w", err)
 		}

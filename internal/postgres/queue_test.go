@@ -308,7 +308,7 @@ func TestPausedChannelStartsNoAttempt(t *testing.T) {
 		t.Error("the pause does not last 60 seconds")
 	}
 
-	if _, allowed, err := store.StartAttempt(t.Context(), m.Claim); allowed || err != nil {
+	if _, allowed, err := store.StartAttempt(t.Context(), m.Claim, slotStarting(time.Hour)); allowed || err != nil {
 		t.Errorf("start attempt: got allowed %v and error %v, want neither", allowed, err)
 	}
 	for channel, want := range map[domain.Channel]bool{domain.SMS: false, domain.Email: true} {
@@ -332,6 +332,65 @@ func TestLengthOfSlot(t *testing.T) {
 	if length := slot.End.Sub(slot.Start); length > 50*time.Millisecond {
 		t.Errorf("got a slot of %v, want at most 50ms", length)
 	}
+}
+
+// K-040, K-054: the slots start by the clock of the database, 90 per second.
+func TestStartOfSlots(t *testing.T) {
+	store, now := withStoppedClock(t, postgrestest.New(t))
+	var last time.Time
+	for n := range 10 {
+		slot, open, err := store.ReserveSlot(t.Context(), domain.SMS)
+		if !open || err != nil {
+			t.Fatalf("got open %v and error %v, want open", open, err)
+		}
+		if n == 0 && !slot.OutboxStart.Equal(now) {
+			t.Errorf("the first slot starts at %v, want now, %v", slot.OutboxStart, now)
+		}
+		if gap := slot.OutboxStart.Sub(last); n > 0 && (gap < time.Second/90 || gap > time.Second/89) {
+			t.Errorf("slot %d starts %v after the one before, want 1/90 s or hardly more", n+1, gap)
+		}
+		last = slot.OutboxStart
+	}
+}
+
+// K-054: right before the request, the clock of the database decides whether the slot is over.
+func TestSlotIsOverByTheClockOfTheDatabase(t *testing.T) {
+	cases := []struct {
+		name  string
+		start time.Duration // from now
+		want  bool
+	}{
+		{"51 ms ago", -51 * time.Millisecond, false},
+		{"49 ms ago", -49 * time.Millisecond, true},
+		{"now", 0, true},
+		{"later, the clock jumped back", time.Minute, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pool, _, m := takeOne(t)
+			store, now := withStoppedClock(t, pool)
+			_, allowed, err := store.StartAttempt(t.Context(), m.Claim, app.Slot{OutboxStart: now.Add(c.start)})
+			if allowed != c.want || err != nil {
+				t.Errorf("got allowed %v and error %v, want allowed %v", allowed, err, c.want)
+			}
+		})
+	}
+}
+
+// withStoppedClock returns a store for which the clock of the database stands still, and its time.
+func withStoppedClock(t *testing.T, pool *pgxpool.Pool) (*postgres.Store, time.Time) {
+	t.Helper()
+	mustExec(t, pool, fakeClock+`
+		CREATE TABLE fake_clock.stopped AS SELECT pg_catalog.now() AS at;
+		CREATE OR REPLACE FUNCTION fake_clock.now() RETURNS timestamptz STABLE
+			RETURN (SELECT at FROM fake_clock.stopped);
+		CREATE OR REPLACE FUNCTION fake_clock.clock_timestamp() RETURNS timestamptz VOLATILE
+			RETURN (SELECT at FROM fake_clock.stopped);`)
+	var now time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT at FROM fake_clock.stopped`).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	return postgres.NewStore(openWithFakeClock(t, pool)), now
 }
 
 // K-039: a worker that comes back after another one took its message cannot change anything.
@@ -364,7 +423,7 @@ func TestLateWorkerChangesNothing(t *testing.T) {
 			c.newOwner(t, store, retake(t, store).Claim)
 
 			before := row(t, pool)
-			_, allowed, startErr := store.StartAttempt(t.Context(), late)
+			_, allowed, startErr := store.StartAttempt(t.Context(), late, slotStarting(time.Hour))
 			if allowed {
 				t.Error("the late worker may send")
 			}
@@ -442,39 +501,52 @@ func TestNextWorkerKnowsEarlierAttempts(t *testing.T) {
 	}
 }
 
-// GON-7, K-040: a request that missed its slot has not left. It is no attempt and starts no 23 hours.
+// GON-7, K-040, K-054: a request that missed its slot has not left. It is no attempt and starts no
+// 23 hours, whether the slot is over by the clock of the worker or by that of the database.
 func TestMissedSlotLeavesNoTrace(t *testing.T) {
-	for _, h := range histories {
-		t.Run(h.name, func(t *testing.T) {
-			pool, store, m := takeOne(t)
-			h.happens(t, store, m.Claim)
-			letTimePass(t, pool, m.ID)
-			before := retake(t, store)
+	overForWorker := slotStarting(time.Hour)
+	overForWorker.End = overForWorker.Start
+	for clock, slot := range map[string]app.Slot{"worker": overForWorker, "database": slotStarting(-time.Hour)} {
+		for _, h := range histories {
+			t.Run(clock+"/"+h.name, func(t *testing.T) {
+				pool, store, m := takeOne(t)
+				h.happens(t, store, m.Claim)
+				letTimePass(t, pool, m.ID)
+				before := retake(t, store)
 
-			ctx, stop := context.WithCancel(t.Context())
-			provider := &fakeProvider{}
-			if err := app.NewSender(lateOutbox{store, stop}, provider).Send(ctx, before); err != nil {
-				t.Fatal(err)
-			}
-			if len(provider.got) != 0 {
-				t.Errorf("sent %v, want nothing", provider.got)
-			}
-			got, want := retake(t, store).Attempts, before.Attempts
-			if got.Count != want.Count || got.MaybeAccepted != want.MaybeAccepted || !got.First.Equal(want.First) {
-				t.Errorf("got %+v, want still %+v", got, want)
-			}
-		})
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				provider := &fakeProvider{}
+				if err := app.NewSender(lateOutbox{store, slot, stop}, provider).Send(ctx, before); err != nil {
+					t.Fatal(err)
+				}
+				if len(provider.got) != 0 {
+					t.Errorf("sent %v, want nothing", provider.got)
+				}
+				if clock == "worker" && ctx.Err() == nil {
+					t.Error("no attempt was taken back, so the clock of the worker was not tested")
+				}
+				if count(t, pool, `SELECT count(*) FROM messages WHERE status = 'pending' AND available_at <= now()`) != 1 {
+					t.Errorf("got %s, want it to be due at once", row(t, pool))
+				}
+				got, want := retake(t, store).Attempts, before.Attempts
+				if got.Count != want.Count || got.MaybeAccepted != want.MaybeAccepted || !got.First.Equal(want.First) {
+					t.Errorf("got %+v, want still %+v", got, want)
+				}
+			})
+		}
 	}
 }
 
-// lateOutbox only has slots that are over. The worker is stopped after the first one.
+// lateOutbox only has the given slot. The worker is stopped when it takes an attempt back.
 type lateOutbox struct {
 	*postgres.Store
+	slot app.Slot
 	stop func()
 }
 
 func (o lateOutbox) ReserveSlot(context.Context, domain.Channel) (app.Slot, bool, error) {
-	return app.Slot{}, true, nil
+	return o.slot, true, nil
 }
 
 func (o lateOutbox) CancelAttempt(ctx context.Context, claim app.Claim, first time.Time) error {
@@ -482,30 +554,32 @@ func (o lateOutbox) CancelAttempt(ctx context.Context, claim app.Claim, first ti
 	return o.Store.CancelAttempt(ctx, claim, first)
 }
 
-// KAN-4, TKP-2, TKP-6.
+// KAN-4, TKP-2, TKP-6: a message without consent is over, also when its slot is.
 func TestConsentIsCheckedBeforeEveryAttempt(t *testing.T) {
-	for _, h := range histories {
-		t.Run(h.name, func(t *testing.T) {
-			pool, store, m := takeOne(t)
-			h.happens(t, store, m.Claim)
-			letTimePass(t, pool, m.ID)
-			next := retake(t, store)
-			mustExec(t, pool, `UPDATE users SET sms_consent = false, email_consent = true`)
+	for name, slot := range map[string]app.Slot{"slot is current": slotStarting(time.Hour), "slot is over": slotStarting(-time.Hour)} {
+		for _, h := range histories {
+			t.Run(name+"/"+h.name, func(t *testing.T) {
+				pool, store, m := takeOne(t)
+				h.happens(t, store, m.Claim)
+				letTimePass(t, pool, m.ID)
+				next := retake(t, store)
+				mustExec(t, pool, `UPDATE users SET sms_consent = false, email_consent = true`)
 
-			if _, allowed, err := store.StartAttempt(t.Context(), next.Claim); allowed || err != nil {
-				t.Errorf("got allowed %v and error %v, want neither", allowed, err)
-			}
-			want := "skipped no_consent"
-			if h.maybeAccepted {
-				want = "uncertain no_consent"
-			}
-			if got := finalStatus(t, pool); got != want {
-				t.Errorf("got %q, want %q", got, want)
-			}
-			if got := count(t, pool, `SELECT attempts FROM messages`); got != h.count {
-				t.Errorf("got %d attempts, want still %d", got, h.count)
-			}
-		})
+				if _, allowed, err := store.StartAttempt(t.Context(), next.Claim, slot); allowed || err != nil {
+					t.Errorf("got allowed %v and error %v, want neither", allowed, err)
+				}
+				want := "skipped no_consent"
+				if h.maybeAccepted {
+					want = "uncertain no_consent"
+				}
+				if got := finalStatus(t, pool); got != want {
+					t.Errorf("got %q, want %q", got, want)
+				}
+				if got := count(t, pool, `SELECT attempts FROM messages`); got != h.count {
+					t.Errorf("got %d attempts, want still %d", got, h.count)
+				}
+			})
+		}
 	}
 }
 
@@ -672,9 +746,16 @@ func letTimePass(t *testing.T, pool *pgxpool.Pool, id string) {
 	mustExec(t, pool, `UPDATE messages SET available_at = now() WHERE id = $1`, id)
 }
 
+// slotStarting returns a slot that is current by the clock of the worker and starts so long from now
+// by the clock of the database. An hour is more than any test takes.
+func slotStarting(fromNow time.Duration) app.Slot {
+	now := time.Now()
+	return app.Slot{Start: now, End: now.Add(time.Hour), OutboxStart: now.Add(fromNow)}
+}
+
 func attempt(t *testing.T, store *postgres.Store, claim app.Claim) domain.Attempts {
 	t.Helper()
-	attempts, allowed, err := store.StartAttempt(t.Context(), claim)
+	attempts, allowed, err := store.StartAttempt(t.Context(), claim, slotStarting(time.Hour))
 	if err != nil || !allowed {
 		t.Fatalf("start attempt: got allowed %v and error %v, want allowed", allowed, err)
 	}

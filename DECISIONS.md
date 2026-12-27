@@ -272,7 +272,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Elenen:** Key'leri bellekte tutmak. Provider yeniden başlayınca çift gönderim olurdu.
 
 ## K-040 Kanal başına saniyede 90 sıra verilir
-2026-12-27 · Geçerli, K-011'i tamamlar, K-052 ile tamamlandı
+2026-12-27 · Geçerli, K-011'i tamamlar, K-052 ve K-054 ile tamamlandı
 
 **Karar:** Worker her istekten önce veritabanındaki ortak satırdan çıkış zamanı alır. Sırasını 50 ms'den fazla kaçıran istek gönderilmez, yeni sıra alır.
 **Neden:** Tam 100 verilseydi birkaç milisaniyelik gecikme sınırı aşardı. Pay sayesinde sınır hem istek çıkarken hem provider'a varınca tutar. Bedeli, 5.000 mesajın 50 yerine yaklaşık 56 saniyede bitmesidir.
@@ -366,3 +366,11 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Karar:** "Yarın gönder", "her pazartesi" gibi ileri tarihli veya tekrarlanan gönderim istenirse akış durur ve o kısım gösterilir. "Hemen gönder" ve "indirim pazara kadar geçerli" gibi ifadeler durdurmaz.
 **Neden:** Zamanlanmış gönderim kapsam dışıdır ve mesajlar onaydan hemen sonra gider. Zaman sessizce atlansaydı pazarlamacı kampanyanın yarın başlayacağını sanıp onaylayabilirdi.
 **Elenen:** Zamanı yok saymak, taslakta yalnızca uyarı göstermek.
+
+## K-054 Sıra, istek çıkmadan önce veritabanı saatiyle yeniden denetlenir
+2026-12-28 · Geçerli, K-040'ı tamamlar
+
+**Karar:** Denemeyi başlatan sorgu, sıranın veritabanı saatine göre 50 ms'den fazla geçip geçmediğine de bakar. Geçmişse istek çıkmaz, deneme sayılmaz ve mesaj yeni sıra alır. Hız saniyede 90 sıra kalır.
+**Neden:** Docker'da saatin 544 ms ileri atladığı ölçüldü. Worker'lar aldıkları sırayı kendi sayaçlarıyla beklediği için yeni sıralar eskilerle üst üste bindi ve bir saniyede 143 istek çıktı. Bu sorgu her istekten önce zaten çalışıyor, ek sorgu gerekmiyor.
+**Bedeli:** Büyük bir atlamada eldeki sıralar yanar. Kanal, worker'ların önceden aldığı sıralar kadar, worker başına en fazla 2-3 saniye susar. 50 ms'den küçük atlama yakalanmaz: bütün gecikmeler aynı anda en kötü değerindeyse bir saniyede en fazla 104 istek çıkabilir. 40 ms'lik atlamayla yapılan ölçümlerde en fazla 97 çıktı.
+**Elenen:** Saniyede 86 sıra vermek. Küçük atlamada da hesap 100'ü aşmazdı ama her gönderim yavaşlardı.

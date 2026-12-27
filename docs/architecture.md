@@ -154,13 +154,13 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 1. **Alma:** Worker her kanalın mesajlarını ayrı alır (K-052). `FOR UPDATE SKIP LOCKED` ile boş yeri kadar, en fazla 20 mesajlık bir grup alır, 60 saniyeliğine sahiplenir ve transaction'ı kapatır. Her alışta yeni bir sahiplik numarası üretilir, sonraki bütün yazmalar bu numarayı kontrol eder.
 2. **Sıra:** Kanalın sıradaki çıkış zamanı alınır ve beklenir (bölüm 9).
-3. **Deneme başlangıcı:** Tek SQL komutu sahipliği, izni ve kanalın durmadığını kontrol eder. Deneme sayısını artırır, "istek çıkıyor" diye işaretler ve sahiplenme süresini yeniler.
+3. **Deneme başlangıcı:** Tek SQL komutu sahipliği, izni, kanalın durmadığını ve sıranın geçmediğini kontrol eder (bölüm 9). Deneme sayısını artırır, "istek çıkıyor" diye işaretler ve sahiplenme süresini yeniler.
 4. **İstek:** Açık transaction olmadan gönderilir. HTTP zaman aşımı 10 saniyedir.
 5. **Sonuç:** Sahiplik sürüyorsa yazılır.
 
 - **Sahiplenmenin bitişi** `available_at` alanında durur. Aynı alan bekleyen mesajın ne zaman alınabileceğini de tutar, bu yüzden tek sorgu ikisini de bulur.
 - **İzin yoksa** mesaj `skipped` olur, `maybe_accepted` işaretliyse `uncertain` olur.
-- **Kanal durmuşsa** mesaj sıraya geri bırakılır.
+- **Kanal durmuşsa veya sıra geçmişse** mesaj sıraya geri bırakılır.
 - **Worker çökerse** süresi dolan mesajı başka bir worker alır. "İstek çıkıyor" işareti varsa `maybe_accepted` işaretlenir. Yarım kalan deneme sayılır.
 - **Worker kapanırken** yeni mesaj almaz, isteği çıkmış olanları bitirir, çıkmamış olanları sıraya geri bırakır. Compose'daki kapanma süresi HTTP zaman aşımından uzundur.
 - **Aynı anda işlenen mesaj:** Worker başına her kanalda en fazla 200. Biten mesajın yeri hemen dolar, bir mesaj diğerlerini beklemez. Tek worker, provider yaklaşık 2 saniyede yanıt verse bile saniyede 90 isteğe ulaşır.
@@ -178,8 +178,9 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 - **Diske yazma beklenmez:** Sıra satırını güncelleyen komut `synchronous_commit = off` ile çalışır, yoksa istekler birbirini beklerken sırasını kaçırır. Bedeli, veritabanı çöküp hemen geri gelirse sınırın kısa süre aşılabilmesidir (K-052).
 - **Dosya tablosu:** Linux, açık bağlantı sayısı 64, 128, 256 gibi eşikleri geçerken sürecin dosya tablosunu büyütür ve yeni bağlantıları 100 ms'ye kadar bekletir. Worker ve mock provider bu tabloyu açılışta büyütür.
+- **Saat atlaması:** Worker sırasını kendi sayacıyla bekler, yeni sıralar ise veritabanının saatine göre verilir. Bu saat ileri atlarsa eski ve yeni sıralar üst üste biner. Bu yüzden izin kontrolünü yapan sorgu, sıranın veritabanı saatine göre de 50 ms'den fazla geçmediğine bakar. Geçmişse istek çıkmaz ve mesaj kuyruğa döner. Büyük bir atlamada eldeki sıralar yanar, kanal birkaç saniye durup devam eder (K-054).
 
-Çıkış gecikmesi ve ağ farkı toplam 100 ms'yi aşmadıkça bir saniyelik pencereye en fazla 1,1 saniyelik sıra, yani 100 istek girer (K-040).
+Çıkış gecikmesi ve ağ farkı toplam 100 ms'yi aşmadıkça bir saniyelik pencereye en fazla 1,1 saniyelik sıra, yani 100 istek girer (K-040). 50 ms'den küçük bir saat atlaması bu payı en fazla atlama kadar aşabilir (K-054).
 
 | Sonuç | Ne zaman | Ne yapılır |
 |---|---|---|
