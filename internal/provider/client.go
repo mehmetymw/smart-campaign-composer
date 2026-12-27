@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 
 	"smart-campaign-composer/internal/app"
@@ -50,6 +51,11 @@ func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Outcome, error) 
 	if err != nil {
 		return app.OutcomeUnknown, err
 	}
+	// Without a connection nothing can have reached the provider.
+	connected := false
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected = true },
+	})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/messages", bytes.NewReader(payload))
 	if err != nil {
 		return app.OutcomeUnknown, err
@@ -57,17 +63,25 @@ func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Outcome, error) 
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", d.Key)
 	response, err := c.http.Do(request)
+	if err != nil && !connected {
+		return app.OutcomeTemporary, err
+	}
 	if err != nil {
 		return app.OutcomeUnknown, err
 	}
 	defer response.Body.Close()
 
-	switch code := response.StatusCode; {
-	case code >= 200 && code < 300:
+	code := response.StatusCode
+	if code >= 200 && code < 300 {
 		return app.OutcomeAccepted, nil
-	case code >= 400 && code < 500 && code != http.StatusTooManyRequests:
-		return app.OutcomeRejected, fmt.Errorf("provider answered %d", code)
+	}
+	err = fmt.Errorf("provider answered %d", code)
+	switch {
+	case code == http.StatusTooManyRequests, code == http.StatusInternalServerError, code == http.StatusServiceUnavailable:
+		return app.OutcomeTemporary, err
+	case code >= 400 && code < 500:
+		return app.OutcomeRejected, err
 	default:
-		return app.OutcomeUnknown, fmt.Errorf("provider answered %d", code)
+		return app.OutcomeUnknown, err
 	}
 }
