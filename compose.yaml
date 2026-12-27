@@ -1,0 +1,51 @@
+name: smart-campaign-composer
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: campaign
+      POSTGRES_PASSWORD: campaign
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the first start runs a temporary server that only listens on a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "campaign"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  setup:
+    build: .
+    command: setup
+    environment: &backend-env
+      DATABASE_URL: postgres://campaign:campaign@db:5432/campaign
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    command: api
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: web
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:
