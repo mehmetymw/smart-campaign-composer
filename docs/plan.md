@@ -73,7 +73,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Kitle ve kanalla ilgili her hazır örnek beklenen kitleyi verir veya doğru nedenle durur.
 - **Testler:** her kriter ve operatör, geçersiz kural türleri, bilinmeyen şehir, "şu kadardan az harcayan" açıklaması
 
-### [ ] 7. İçerik kuralları ve düzenleme
+### [x] 7. İçerik kuralları ve düzenleme
 
 - **Yazılacak:** Uzunluk, değişken, hitap ve oran denetimi; düzenleme; kanal açma ve kapama; uyarı kutuları (mimari 5, 7)
 - **Karşıladığı:** ICR-1–8, 12; ICR-10'un düzenleme kısmı; KAN-2; K-004, 013, 014, 018, 020, 024, 025, 035, 037, 038, 049

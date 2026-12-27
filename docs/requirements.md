@@ -52,12 +52,12 @@ Beklenen sonuç:
 
 ## 5. İçerik
 
-- **ICR-1** SMS metni en fazla 160, e-posta konusu en fazla 80 karakterdir. E-posta gövdesi düz metindir.
+- **ICR-1** SMS metni en fazla 160, e-posta konusu en fazla 80 karakterdir. E-posta gövdesi düz metindir. SMS metni, e-posta konusu ve gövdesi boş olamaz.
 - **ICR-2** Sınır şablona değil, kişiselleştirilmiş son metne uygulanır.
-- **ICR-3** Tek kişiselleştirme değişkeni `{{first_name}}`'dir. İzinli değişkenler kodda tek listede durur. Listede olmayan değişken içeren içerik geçersizdir.
+- **ICR-3** Tek kişiselleştirme değişkeni `{{first_name}}`'dir. İzinli değişkenler kodda tek listede durur. Listede olmayan değişken içeren içerik geçersizdir. Değişkenin dışında `{` veya `}` bulunan içerik de geçersizdir.
 - **ICR-4** Kişiselleştirilmiş metin bir kişide sınırı aşarsa o kişide ismin yerine yedek hitap kullanılır. E-postada bu, konu ve gövdenin ikisinde de geçerlidir. Değişken içeren metin, isimlerin hepsi sığsa bile hitapla sınıra sığmalıdır, yoksa onay engellenir.
-- **ICR-5** Yedek hitap, `{{first_name}}` yerine geçen kısa bir ifadedir ("Değerli müşterimiz" gibi), ayrı bir metin değildir. Koda gömülmez: LLM içerikle birlikte kampanyanın dilinde üretir, pazarlamacı görür ve değiştirebilir. Adı boş olan kişilerde de bu hitap kullanılır. Hitap boş olamaz ve değişken içeremez.
-- **ICR-6** İstekte oran varsa LLM'in ürettiği her kanal içeriği aynı oranı taşır. Oran farklıysa veya hiç yoksa içerik geçersizdir. İstekte birden fazla oran varsa hepsi içerikte de bulunur, içerikte bunların dışında oran olmaz.
+- **ICR-5** Yedek hitap, `{{first_name}}` yerine geçen kısa bir ifadedir ("Değerli müşterimiz" gibi), ayrı bir metin değildir. Koda gömülmez: LLM içerikle birlikte kampanyanın dilinde üretir, pazarlamacı görür ve değiştirebilir. Adı boş olan kişilerde de bu hitap kullanılır. Hitap boş olamaz, değişken, `{` veya `}` içeremez.
+- **ICR-6** İstekte oran varsa LLM'in ürettiği her kanal içeriği aynı oranı taşır. Oran farklıysa veya hiç yoksa içerik geçersizdir. İstekte birden fazla oran varsa hepsi içerikte de bulunur, içerikte bunların dışında oran olmaz. E-postada konu ve gövdeye birlikte bakılır.
 - **ICR-7** Oran yalnızca sayı ve yüzde işaretinden tanınır (`%30`, `30%`, `30 %`, `%12,5`), kelimelere bakılmaz. Yazım değil sayı karşılaştırılır. İstekte bu biçimde oran bulunamazsa ("yarı fiyatına" gibi) sistem engellemez, uyarır ve pazarlamacıdan uyarıyı ayrıca onaylamasını ister. Uyarı indirimsiz kampanyalarda da çıkar, çünkü sistem ikisini ayırt edemez.
 - **ICR-8** Oranı pazarlamacı elle değiştirirse sistem engellemez, uyarır ve uyarıyı ayrıca onaylatır.
 - **ICR-9** İçerik üretilirken ekrana akar. Üretim bitip doğrulama geçene kadar onaylanamaz.

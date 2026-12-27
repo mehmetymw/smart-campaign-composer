@@ -142,7 +142,26 @@ Tek transaction'dır:
 
 Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden okur.
 
-**Onayı engelleyenler:** hiç kanal seçilmemesi, kimsenin mesaj alamaması, seçili bir kanalın içeriğinin geçersiz olması, kabul edilmemiş uyarı (K-036, K-037).
+**Onayı engelleyenler:** hiç kanal seçilmemesi, kimsenin mesaj alamaması, seçili bir kanalın içeriğinin veya hitabın geçersiz olması, kabul edilmemiş uyarı (K-036, K-037).
+
+### İçerik denetimi
+
+`domain` iki liste üretir. Engeller düzeltilmeden, uyarılar kabul edilmeden onay verilmez. Yalnızca seçili kanallara bakılır.
+
+| Engel | Uyarı |
+|---|---|
+| Boş metin, konu veya hitap | İstekte yüzde biçiminde oran yok (kampanyada bir kez) |
+| Hitapta `{` veya `}`, metinde `{{first_name}}` dışında `{` veya `}` | Elle düzenlenen mesajdaki oran istektekinden farklı (kanal başına) |
+| Hitapla sınırı aşan metin | Hitaptaki oran istektekinden farklı |
+| LLM'in yazdığı oran istektekinden farklı | |
+
+- **Oran:** Yüzde işaretine bitişik sayı önce gelir, "2 %30" yazımında oran 30'dur. Ondalık ayırıcı nokta veya virgüldür, `%12,50` ile `12.5%` aynıdır.
+- **Elle düzenlendi işareti** mesaj başınadır ve yalnızca metin gerçekten değişince konur. Aynı metni yeniden kaydetmek LLM'in yanlış oranını uyarıya çevirmez.
+- **Uyarının kabulü** saklanmaz. Onay isteği sürümle birlikte kabul edilen uyarıların kimliklerini taşır, sürüm değişince yeniden kabul gerekir.
+
+### Düzenleme
+
+`PATCH` yalnızca değişen alanları taşır ve kampanya satırını kilitler. Geçersiz metin de kaydedilir, taslakta engel olarak görünür. Bir şey değişmediyse sürüm artmaz. Kanal seçimi değişince kişi sayıları yeniden hesaplanır. Yalnızca içeriği üretilmiş kanal seçilebilir.
 
 ## 8. Kuyruk ve gönderim
 

@@ -88,7 +88,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Elenen:** Kuralı arayüzden düzenletmek.
 
 ## K-014 Tek değişken `first_name`
-2026-12-27 · Geçerli
+2026-12-27 · Geçerli, K-055 ile genişletildi
 
 **Karar:** İzinli değişkenler kodda tek listede durur, listede olmayan reddedilir.
 **Neden:** Şimdilik fazlası gerekmiyor, tek liste sonradan eklemeyi kolaylaştırır.
@@ -374,3 +374,10 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Neden:** Docker'da saatin 544 ms ileri atladığı ölçüldü. Worker'lar aldıkları sırayı kendi sayaçlarıyla beklediği için yeni sıralar eskilerle üst üste bindi ve bir saniyede 143 istek çıktı. Bu sorgu her istekten önce zaten çalışıyor, ek sorgu gerekmiyor.
 **Bedeli:** Büyük bir atlamada eldeki sıralar yanar. Kanal, worker'ların önceden aldığı sıralar kadar, worker başına en fazla 2-3 saniye susar. 50 ms'den küçük atlama yakalanmaz: bütün gecikmeler aynı anda en kötü değerindeyse bir saniyede en fazla 104 istek çıkabilir. 40 ms'lik atlamayla yapılan ölçümlerde en fazla 97 çıktı.
 **Elenen:** Saniyede 86 sıra vermek. Küçük atlamada da hesap 100'ü aşmazdı ama her gönderim yavaşlardı.
+
+## K-055 Süslü parantez yalnızca değişkende kullanılır
+2026-12-28 · Geçerli, K-014'ü genişletir
+
+**Karar:** Metinde `{{first_name}}` dışında, hitapta ise herhangi bir yerde `{` veya `}` varsa onay engellenir.
+**Neden:** `{first_name}` gibi yanlış yazılmış bir değişken adla değiştirilmez ve bütün alıcılara olduğu gibi giderdi.
+**Bedeli:** Mesajda süslü parantez hiç kullanılamaz.
