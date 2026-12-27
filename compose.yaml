@@ -28,6 +28,7 @@ services:
     build: .
     command: api
     environment: *backend-env
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8081:8081"
     depends_on:
@@ -38,6 +39,30 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  worker:
+    build: .
+    command: worker
+    environment:
+      <<: *backend-env
+      PROVIDER_URL: http://mockprovider:9000
+    restart: unless-stopped
+    # Longer than the 10 second timeout of a request to the provider.
+    stop_grace_period: 15s
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      mockprovider:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9100/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mockprovider:
+    build: .
+    command: mockprovider
 
   web:
     build: web
