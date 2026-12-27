@@ -58,7 +58,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Testler:** kabulden sonra kopan bağlantı, istek ortasında öldürülen worker, geç dönen worker, 8 deneme ve 23 saat sınırı, izin çekme
 - **Risk:** Testler tek container'da çalışır, worker ayrı süreç olarak başlatılıp öldürülmelidir. Önce bu denenir.
 
-### [ ] 5. Hız sınırı ve 429
+### [x] 5. Hız sınırı ve 429
 
 - **Yazılacak:** `send_slots`, kanalı durdurma, `Retry-After` (mimari 9). Worker şu an 20 mesaj alıp hepsinin bitmesini bekliyor, tek yavaş yanıt diğerlerini de bekletiyor. Biten mesajın yerine hemen yenisi alınacak
 - **Karşıladığı:** GON-6, 8; K-011, 040, 041

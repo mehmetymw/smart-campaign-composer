@@ -26,6 +26,7 @@ Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirement
 | `provider` | Mesaj provider'ının HTTP istemcisi | `app`, `domain` |
 | `httpapi` | API uçları ve SSE | `app`, `domain` |
 | `mockprovider` | Mock provider sürecinin kodu | Yok |
+| `openfiles` | Süreci çok sayıda bağlantıya hazırlar. Yalnızca `worker` ve `mockprovider`'ın `main`'i kullanır (bölüm 9) | Yok |
 
 - `domain` saf fonksiyonlardan oluşur, saati bile parametreyle alır.
 - Parçalar `main`'de birbirine bağlanır (K-030).
@@ -145,7 +146,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 ### Bir mesajın yolu
 
-1. **Alma:** Worker `FOR UPDATE SKIP LOCKED` ile küçük bir grup alır, 60 saniyeliğine sahiplenir ve transaction'ı kapatır. Her alışta yeni bir sahiplik numarası üretilir, sonraki bütün yazmalar bu numarayı kontrol eder.
+1. **Alma:** Worker her kanalın mesajlarını ayrı alır (K-052). `FOR UPDATE SKIP LOCKED` ile boş yeri kadar, en fazla 20 mesajlık bir grup alır, 60 saniyeliğine sahiplenir ve transaction'ı kapatır. Her alışta yeni bir sahiplik numarası üretilir, sonraki bütün yazmalar bu numarayı kontrol eder.
 2. **Sıra:** Kanalın sıradaki çıkış zamanı alınır ve beklenir (bölüm 9).
 3. **Deneme başlangıcı:** Tek SQL komutu sahipliği, izni ve kanalın durmadığını kontrol eder. Deneme sayısını artırır, "istek çıkıyor" diye işaretler ve sahiplenme süresini yeniler.
 4. **İstek:** Açık transaction olmadan gönderilir. HTTP zaman aşımı 10 saniyedir.
@@ -156,6 +157,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 - **Kanal durmuşsa** mesaj sıraya geri bırakılır.
 - **Worker çökerse** süresi dolan mesajı başka bir worker alır. "İstek çıkıyor" işareti varsa `maybe_accepted` işaretlenir. Yarım kalan deneme sayılır.
 - **Worker kapanırken** yeni mesaj almaz, isteği çıkmış olanları bitirir, çıkmamış olanları sıraya geri bırakır. Compose'daki kapanma süresi HTTP zaman aşımından uzundur.
+- **Aynı anda işlenen mesaj:** Worker başına her kanalda en fazla 200. Biten mesajın yeri hemen dolar, bir mesaj diğerlerini beklemez. Tek worker, provider yaklaşık 2 saniyede yanıt verse bile saniyede 90 isteğe ulaşır.
 
 ### Çift gönderimi önleme
 
@@ -167,6 +169,9 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 ## 9. Hız sınırı ve yeniden deneme
 
 **Hız:** Her kanalın `send_slots` tablosunda tek satırı vardır. Worker her istekten önce bu satırı ilerletip çıkış zamanını alır, bekleme süresini veritabanı söyler. Saniyede 90 sıra verilir. Sırasını 50 ms'den fazla kaçıran istek gönderilmez, deneme sayılmaz ve yeni sıra alır.
+
+- **Diske yazma beklenmez:** Sıra satırını güncelleyen komut `synchronous_commit = off` ile çalışır, yoksa istekler birbirini beklerken sırasını kaçırır. Bedeli, veritabanı çöküp hemen geri gelirse sınırın kısa süre aşılabilmesidir (K-052).
+- **Dosya tablosu:** Linux, açık bağlantı sayısı 64, 128, 256 gibi eşikleri geçerken sürecin dosya tablosunu büyütür ve yeni bağlantıları 100 ms'ye kadar bekletir. Worker ve mock provider bu tabloyu açılışta büyütür.
 
 Çıkış gecikmesi ve ağ farkı toplam 100 ms'yi aşmadıkça bir saniyelik pencereye en fazla 1,1 saniyelik sıra, yani 100 istek girer (K-040).
 
@@ -181,8 +186,8 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 - **Deneme:** En fazla 8. Aradaki beklemeler 1, 2, 4, 8, 16, 32 ve 60 saniyedir, biraz rastgelelik eklenir.
 - **Bitiş:** Denemeler veya 23 saat dolunca `maybe_accepted` işaretliyse `uncertain`, değilse `failed` olur. 23 saat, 429 alsa bile ilk istekle başlar. Hiç isteği çıkmamış mesaj için süre işlemez.
 - **Neden kodları:** `no_consent` (izin yok), `rejected` (kalıcı ret), `attempts_used_up` (8 deneme doldu), `expired` (23 saat doldu).
-- **429:** Bütün kanalı durdurur. Sırasını almış ama çıkmamış istekler de bekler.
-- **`Retry-After`:** Saniye veya HTTP tarihi olabilir, tarih yanıtın `Date` başlığına göre hesaplanır. Değer yoksa, bozuksa veya geçmişteyse kanal 1 saniye durur. 1 saatten uzun değer 1 saat sayılır (K-041).
+- **429:** Bütün kanalı durdurur. Sırasını almış ama çıkmamış istekler de bekler. Duran kanalın mesajları kuyruktan alınmaz, diğer kanal etkilenmez.
+- **`Retry-After`:** Saniye veya HTTP tarihi olabilir, tarih yanıtın `Date` başlığına göre hesaplanır. Değer yoksa, bozuksa, sıfırsa veya geçmişteyse kanal 1 saniye durur. 1 saatten uzun değer 1 saat sayılır (K-041).
 
 ## 10. Canlı takip
 
@@ -228,7 +233,7 @@ Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içi
 
 **Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", desteklenmeyen kriter, ölçüsüz ifade, İngilizce istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
 
-**Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz, tetiklenince kanal kısa bir süre hep 429 döner. 5xx yanıtı 500, 502 veya 503 olur, 502 belirsiz sonucu dener. Değerler ortam değişkeniyle değişir (`MOCK_MIN_DELAY`, `MOCK_MAX_DELAY`, `MOCK_ERROR_RATE`, `MOCK_DROP_RATE`). Veritabanını ve tablolarını kendisi oluşturur. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
+**Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz: isteklerin %0,2'si 429'u tetikler ve kanal 2 saniye hep 429 döner. `Retry-After` bazen saniye, bazen tarih biçimindedir. 5xx yanıtı 500, 502 veya 503 olur, 502 belirsiz sonucu dener. Değerler ortam değişkeniyle değişir (`MOCK_MIN_DELAY`, `MOCK_MAX_DELAY`, `MOCK_ERROR_RATE`, `MOCK_DROP_RATE`, `MOCK_THROTTLE_RATE`, `MOCK_THROTTLE_TIME`). Veritabanını ve tablolarını kendisi oluşturur. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
 
 ## 14. Testler
 

@@ -272,7 +272,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Elenen:** Key'leri bellekte tutmak. Provider yeniden başlayınca çift gönderim olurdu.
 
 ## K-040 Kanal başına saniyede 90 sıra verilir
-2026-12-27 · Geçerli, K-011'i tamamlar
+2026-12-27 · Geçerli, K-011'i tamamlar, K-052 ile tamamlandı
 
 **Karar:** Worker her istekten önce veritabanındaki ortak satırdan çıkış zamanı alır. Sırasını 50 ms'den fazla kaçıran istek gönderilmez, yeni sıra alır.
 **Neden:** Tam 100 verilseydi birkaç milisaniyelik gecikme sınırı aşardı. Pay sayesinde sınır hem istek çıkarken hem provider'a varınca tutar. Bedeli, 5.000 mesajın 50 yerine yaklaşık 56 saniyede bitmesidir.
@@ -351,3 +351,11 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Karar:** Yeniden üretimde yalnızca içerik çağrısı yapılır, doğrulanmış kural aynen kalır.
 **Neden:** Pazarlamacı yalnızca metni beğenmemiştir. LLM aynı isteğe farklı yanıt verebildiği için kural da yeniden üretilseydi kitle habersizce değişebilirdi. Kitleyi değiştirmenin yolu isteği yeniden yazmaktır (K-013).
 **Elenen:** Kuralı ve içeriği birlikte yeniden üretmek.
+
+## K-052 Kanallar kuyruktan ayrı alınır, sıra almak diske yazmayı beklemez
+2026-12-27 · Geçerli, K-040'ı tamamlar
+
+**Karar:** Worker her kanal için ayrı alma döngüsü çalıştırır ve kanal başına aynı anda en fazla 200 mesaj işler. Biten mesajın yerine hemen yenisi alınır. `send_slots` satırını güncelleyen komut, değişikliğin diske yazılmasını beklemez.
+**Neden:** Tek döngüde 429 ile duran veya çok mesajı olan kanal, işlem yerlerini doldurup diğerini bekletirdi. Bir kanalın bütün istekleri aynı satırı sırayla güncellediği için diske yazma süreleri birikiyordu: Windows'taki Docker'da yapılan ölçümde isteklerin yaklaşık dörtte biri 50 ms'yi kaçırdı, beklemeden hiçbiri kaçırmadı.
+**Bedeli:** Veritabanı çökerse son sıralar unutulabilir. Worker'lar birkaç saniye ilerisi için sıra tutmuş olabilir, bu yüzden veritabanı hemen geri gelirse aynı ana iki kez sıra verilip sınır kısa süre aşılabilir. Mesajların kendi durumu yine diske yazılarak saklanır. Çöken worker'ın aldığı mesajlar, kanal başına 200'e kadar, sahiplenme bitene kadar bir dakika bekler.
+**Elenen:** 50 ms'lik payı büyütmek. Hızı saniyede 90'ın altına düşürmeyi gerektirirdi.
