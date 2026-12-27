@@ -41,7 +41,8 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
-	campaigns := app.NewCampaigns(postgres.NewStore(pool), llm.Mock{}, time.Now)
+	model := llm.New(os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("LLM_MODEL"))
+	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, time.Now)
 	server := &http.Server{
 		Addr:              listenAddr,
 		Handler:           httpapi.NewHandler(campaigns, pool.Ping),
@@ -49,7 +50,7 @@ func run(ctx context.Context) error {
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
-	slog.Info("api listening", "addr", listenAddr)
+	slog.Info("api listening", "addr", listenAddr, "llm", model.Name())
 
 	select {
 	case err := <-failed:

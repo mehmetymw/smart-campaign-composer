@@ -9,7 +9,7 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 
 ## Kullanım
 
-> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve sekiz örnek istekle uçtan uca akış (taslak, onay, hız sınırıyla gönderim, yeniden deneme) ve izni geri çekme çalışıyor. Gerçek LLM, `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
+> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve sekiz örnek istekle uçtan uca akış (taslak, onay, hız sınırıyla gönderim, yeniden deneme), izni geri çekme ve gerçek LLM çalışıyor. `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 
@@ -19,7 +19,7 @@ Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 docker compose up --build
 ```
 
-Arayüz `http://localhost:8080` adresinde açılır. API key gerekmez: key yoksa mock LLM çalışır ve yalnızca arayüzdeki örnek istekleri tanır. Gerçek LLM için `.env.example` dosyasını `.env` olarak kopyalayıp `ANTHROPIC_API_KEY` değerini yazın.
+Arayüz `http://localhost:8080` adresinde açılır. API key gerekmez: key yoksa mock LLM çalışır ve yalnızca arayüzdeki örnek istekleri tanır. Gerçek LLM için `.env.example` dosyasını `.env` olarak kopyalayıp `ANTHROPIC_API_KEY` değerini yazın ve `docker compose up -d api` çalıştırın. Her kampanya iki ücretli çağrı yapar.
 
 Seed yalnızca veritabanı boşsa çalışır. Tarihleri kurulum anına göre olduğu için veri haftalar içinde eskir. Her şeyi silip baştan kurmak için önce şunu, sonra yukarıdaki komutu çalıştırın:
 

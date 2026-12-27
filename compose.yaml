@@ -27,7 +27,11 @@ services:
   api:
     build: .
     command: api
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # Without a key the mock LLM runs.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8081:8081"

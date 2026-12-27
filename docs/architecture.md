@@ -115,17 +115,20 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 
 **Yanıtın okunması**
 
-- Önce `stop_reason` kontrol edilir. Yanıt reddedildiyse veya yarıda kesildiyse çıktı kullanılmaz ve kampanya `failed` olur.
+- Önce `stop_reason` kontrol edilir. Yanıt reddedildiyse veya yarıda kesildiyse çıktı kullanılmaz ve kampanya `failed` olur. Ret ayrı bir nedendir (`llm_refused`), çünkü aynı isteği yeniden denemek işe yaramaz.
 - `schema_enforcement_failed` gelirse çıktı atılır, istek bir kez daha gönderilir. Bu, aşağıdaki düzeltme hakkından düşmez.
+- İçerikte beklenen etiketler tam ve sırayla gelmelidir, başka metin varsa içerik geçersizdir.
 - Çıktı doğrulamadan geçmezse hata eklenerek bir kez düzeltme istenir.
 - Kural yine geçersizse kampanya `failed` olur. İçerik yine geçersizse taslak engelli açılır, pazarlamacı elle düzeltir veya yeniden ürettirir (K-043).
 - Bağlantı hatası, 429 ve 5xx için yalnızca SDK'nın kendi tekrarları kullanılır.
 
 **Süre:** Hazırlığın toplam süresi 3 dakikadır. Süre dolunca LLM isteği iptal edilir. API çökerse kampanyayı veritabanındaki bitiş zamanı kurtarır: API açılışta ve düzenli aralıklarla süresi geçenleri `failed` yapar. Her hazırlık yeni numara alır, eski bir hazırlık sonucunu yazamaz.
 
-**Model:** Varsayılan `claude-opus-5-6`, ortam değişkeniyle değişir. Effort kodda açıkça yazılır, iki çağrıda da `medium` ile başlar.
+**Model:** Varsayılan `claude-opus-5-6`, `LLM_MODEL` ortam değişkeniyle değişir. `ANTHROPIC_API_KEY` varsa gerçek LLM, yoksa mock çalışır. SDK ortamdan başka ayar okumaz. Her çağrının modeli, `stop_reason` değeri ve token sayısı loglanır, istek metni loglanmaz. Effort kodda açıkça yazılır, iki çağrıda da `medium` ile başlar.
 
-**Güvenlik:** İstek metni ayrılmış veri olarak gönderilir ve en fazla 2.000 karakterdir. LLM'in aracı, veritabanı erişimi ve kullanıcı verisi yoktur.
+**Prompt'lar:** `internal/llm/prompts` altındadır. Şehir ve neden kodu listeleri şemaya `domain`'den eklenir. Kural prompt'u tutarı binlik ayırıcısız yazdırır, çünkü backend `100.000` sayısını reddeder (bölüm 3).
+
+**Güvenlik:** İstek metni talimatlardan ayrı, bir JSON alanı içinde gönderilir ve en fazla 2.000 karakterdir. LLM'in aracı, veritabanı erişimi ve kullanıcı verisi yoktur.
 
 ## 7. Onay
 
