@@ -51,13 +51,15 @@ const (
 	// UnsupportedEither joins criteria with "or".
 	UnsupportedEither  UnsupportedReason = "either"
 	UnsupportedChannel UnsupportedReason = "channel"
+	// UnsupportedSchedule asks for a sending time or for repetition. Campaigns start on approval.
+	UnsupportedSchedule UnsupportedReason = "schedule"
 )
 
 // UnsupportedReasons returns every reason a rule may give.
 func UnsupportedReasons() []UnsupportedReason {
 	return []UnsupportedReason{
 		UnsupportedCriterion, UnsupportedVague, UnsupportedPeriod, UnsupportedPlace,
-		UnsupportedCurrency, UnsupportedEither, UnsupportedChannel,
+		UnsupportedCurrency, UnsupportedEither, UnsupportedChannel, UnsupportedSchedule,
 	}
 }
 

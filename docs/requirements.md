@@ -86,6 +86,7 @@ Beklenen sonuç:
 - **GON-8** 429 yanıtındaki `Retry-After` saniye veya HTTP tarihi olabilir, ikisine de uyulur ve bütün kanal bekler. 1 saatten uzun değer 1 saat sayılır.
 - **GON-9** Çöken worker'ın yarım bıraktığı işler elle müdahale olmadan tamamlanır.
 - **GON-10** Mock provider ayarlanabilir oranlarda hata, gecikme ve 429 üretir. Mesajı kabul edip yanıt vermeden bağlantıyı da koparabilir.
+- **GON-11** Gönderim onaydan hemen sonra başlar. İstek ileri tarihli veya tekrarlanan gönderim istiyorsa ("yarın gönder", "her pazartesi" gibi) akış durur ve o kısım gösterilir. "Hemen gönder" ve teklifin süresini anlatan "indirim pazara kadar geçerli" gibi ifadeler akışı durdurmaz.
 
 ## 8. Takip
 

@@ -46,6 +46,7 @@ var unsupportedMessages = map[domain.UnsupportedReason]string{
 	domain.UnsupportedEither:    "Koşullar \"veya\" ile birleştirilemez. \"Veya\" yalnızca şehirler arasında kullanılabilir.",
 	domain.UnsupportedChannel:   "Bu kanal desteklenmiyor. Yalnızca SMS ve e-posta gönderilebilir.",
 }
+	domain.UnsupportedSchedule:  "İleri tarihli veya tekrarlanan gönderim desteklenmiyor. Mesajlar onaydan hemen sonra gider.",
 
 // blockerMessages say why a draft cannot be approved.
 var blockerMessages = map[app.Blocker]string{

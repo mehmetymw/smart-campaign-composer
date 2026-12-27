@@ -175,7 +175,7 @@ func TestMockExamples(t *testing.T) {
 	}
 }
 
-// KIT-6, KIT-7: a request that cannot be fulfilled stops before its audience is counted
+// KIT-6, KIT-7, GON-11: a request that cannot be fulfilled stops before its audience is counted
 // or its content is written.
 func TestUnfulfillableRequestStops(t *testing.T) {
 	const istanbul = `{"type": "city", "op": "in", "values": ["İstanbul"]}`
@@ -186,11 +186,14 @@ func TestUnfulfillableRequestStops(t *testing.T) {
 	cases := []struct {
 		name, audience, criteria string
 		reasons                  []string
+		explains                 string // has to be in the message of every part
 	}{
-		{"every reason next to a valid criterion", "filtered", istanbul, all},
-		{"nothing but an unsupported criterion", "filtered", ``, []string{"vague"}},
-		{"everyone on an unsupported channel", "all", ``, []string{"channel"}},
-		{"no audience", "unspecified", ``, nil},
+		{"every reason next to a valid criterion", "filtered", istanbul, all, ``},
+		{"nothing but an unsupported criterion", "filtered", ``, []string{"vague"}, ``},
+		{"everyone on an unsupported channel", "all", ``, []string{"channel"}, ``},
+		// Without this explanation the marketer could expect the campaign to start later.
+		{"complete audience, but a sending time", "filtered", istanbul, []string{"schedule"}, "onaydan hemen sonra"},
+		{"no audience", "unspecified", ``, nil, ``},
 	}
 	general := map[string]string{} // message by case
 	for _, c := range cases {
@@ -226,6 +229,9 @@ func TestUnfulfillableRequestStops(t *testing.T) {
 					t.Errorf("reason %s: message %q is the same as for %s", c.reasons[i], part.Message, other)
 				}
 				explained[part.Message] = c.reasons[i]
+				if !strings.Contains(part.Message, c.explains) {
+					t.Errorf("reason %s: message %q does not say %q", c.reasons[i], part.Message, c.explains)
+				}
 			}
 			general[c.name] = got.Message
 		})

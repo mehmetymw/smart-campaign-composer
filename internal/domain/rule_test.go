@@ -54,6 +54,8 @@ func TestParseRuleAcceptsValidRules(t *testing.T) {
 		{"the only criterion is unsupported (KIT-6)", withAudience("filtered", ``, push), both},
 		{"everyone on an unsupported channel (KAN-2)", withAudience("all", ``, push), both},
 		{"no audience and an unsupported channel", withAudience("unspecified", ``, push), both},
+		{"complete audience, but a sending time (GON-11)", withAudience("filtered",
+			`{"type": "city", "op": "in", "values": ["İstanbul"]}`, `{"text": "yarın gönder", "reason": "schedule"}`), both},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

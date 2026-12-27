@@ -359,3 +359,10 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Neden:** Tek döngüde 429 ile duran veya çok mesajı olan kanal, işlem yerlerini doldurup diğerini bekletirdi. Bir kanalın bütün istekleri aynı satırı sırayla güncellediği için diske yazma süreleri birikiyordu: Windows'taki Docker'da yapılan ölçümde isteklerin yaklaşık dörtte biri 50 ms'yi kaçırdı, beklemeden hiçbiri kaçırmadı.
 **Bedeli:** Veritabanı çökerse son sıralar unutulabilir. Worker'lar birkaç saniye ilerisi için sıra tutmuş olabilir, bu yüzden veritabanı hemen geri gelirse aynı ana iki kez sıra verilip sınır kısa süre aşılabilir. Mesajların kendi durumu yine diske yazılarak saklanır. Çöken worker'ın aldığı mesajlar, kanal başına 200'e kadar, sahiplenme bitene kadar bir dakika bekler.
 **Elenen:** 50 ms'lik payı büyütmek. Hızı saniyede 90'ın altına düşürmeyi gerektirirdi.
+
+## K-053 Gönderim zamanı içeren istek durur
+2026-12-28 · Geçerli
+
+**Karar:** "Yarın gönder", "her pazartesi" gibi ileri tarihli veya tekrarlanan gönderim istenirse akış durur ve o kısım gösterilir. "Hemen gönder" ve "indirim pazara kadar geçerli" gibi ifadeler durdurmaz.
+**Neden:** Zamanlanmış gönderim kapsam dışıdır ve mesajlar onaydan hemen sonra gider. Zaman sessizce atlansaydı pazarlamacı kampanyanın yarın başlayacağını sanıp onaylayabilirdi.
+**Elenen:** Zamanı yok saymak, taslakta yalnızca uyarı göstermek.
