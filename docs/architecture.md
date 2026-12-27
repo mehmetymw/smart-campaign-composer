@@ -151,6 +151,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 4. **İstek:** Açık transaction olmadan gönderilir. HTTP zaman aşımı 10 saniyedir.
 5. **Sonuç:** Sahiplik sürüyorsa yazılır.
 
+- **Sahiplenmenin bitişi** `available_at` alanında durur. Aynı alan bekleyen mesajın ne zaman alınabileceğini de tutar, bu yüzden tek sorgu ikisini de bulur.
 - **İzin yoksa** mesaj `skipped` olur, `maybe_accepted` işaretliyse `uncertain` olur.
 - **Kanal durmuşsa** mesaj sıraya geri bırakılır.
 - **Worker çökerse** süresi dolan mesajı başka bir worker alır. "İstek çıkıyor" işareti varsa `maybe_accepted` işaretlenir. Yarım kalan deneme sayılır.
@@ -179,6 +180,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 - **Deneme:** En fazla 8. Aradaki beklemeler 1, 2, 4, 8, 16, 32 ve 60 saniyedir, biraz rastgelelik eklenir.
 - **Bitiş:** Denemeler veya 23 saat dolunca `maybe_accepted` işaretliyse `uncertain`, değilse `failed` olur. 23 saat, 429 alsa bile ilk istekle başlar. Hiç isteği çıkmamış mesaj için süre işlemez.
+- **Neden kodları:** `no_consent` (izin yok), `rejected` (kalıcı ret), `attempts_used_up` (8 deneme doldu), `expired` (23 saat doldu).
 - **429:** Bütün kanalı durdurur. Sırasını almış ama çıkmamış istekler de bekler.
 - **`Retry-After`:** Saniye veya HTTP tarihi olabilir, tarih yanıtın `Date` başlığına göre hesaplanır. Değer yoksa, bozuksa veya geçmişteyse kanal 1 saniye durur. 1 saatten uzun değer 1 saat sayılır (K-041).
 
@@ -226,7 +228,7 @@ Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içi
 
 **Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", desteklenmeyen kriter, ölçüsüz ifade, İngilizce istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
 
-**Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz, tetiklenince kanal kısa bir süre hep 429 döner. Değerler ortam değişkeniyle değişir. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
+**Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz, tetiklenince kanal kısa bir süre hep 429 döner. 5xx yanıtı 500, 502 veya 503 olur, 502 belirsiz sonucu dener. Değerler ortam değişkeniyle değişir (`MOCK_MIN_DELAY`, `MOCK_MAX_DELAY`, `MOCK_ERROR_RATE`, `MOCK_DROP_RATE`). Veritabanını ve tablolarını kendisi oluşturur. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
 
 ## 14. Testler
 

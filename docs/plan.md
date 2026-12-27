@@ -50,9 +50,9 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Testler:** çift onay, eski sürüm, sayı değişince yeniden onay, boş kitle, uçtan uca API akışı, kampanya sayfasının bağlantı hatasında yeniden denemesi
 - **Bu parçada olmayanlar:** Yeniden deneme yok, yanıtı alınamayan mesaj "sonucu belirsiz" olur. Worker istek ortasında çökerse veya sonucu veritabanına yazamazsa o mesajlar "gönderiliyor"da kalır. İkisi de 4. parçada, hız sınırı 5. parçada çözülür.
 
-### [ ] 4. Gönderim güvenilirliği
+### [x] 4. Gönderim güvenilirliği
 
-- **Yazılacak:** Süreli sahiplenme, idempotency key'in saklanması, yeniden deneme, belirsiz sonuç, izin geri çekme ucu, provider hataları (mimari 8, 9, 13)
+- **Yazılacak:** Süreli sahiplenme, idempotency key'in saklanması, yeniden deneme, belirsiz sonuç, izin geri çekme ucu, provider hataları, `mockprovider` için de `restart: unless-stopped` (mimari 8, 9, 13)
 - **Karşıladığı:** GON-2, 5, 7, 9, 10; KAN-4, 6; TKP-2, 6; K-002, 012, 026, 039, 050
 - **Bitti:** Gönderim sırasında worker öldürülür, hiçbir mesaj kaybolmaz veya iki kez gitmez.
 - **Testler:** kabulden sonra kopan bağlantı, istek ortasında öldürülen worker, geç dönen worker, 8 deneme ve 23 saat sınırı, izin çekme

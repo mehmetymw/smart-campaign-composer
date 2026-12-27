@@ -9,7 +9,7 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 
 ## Kullanım
 
-> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test` ve tek örnek istekle uçtan uca akış (taslak, onay, gönderim) çalışıyor. Gerçek LLM, `make eval`, izni geri çeken API ucu ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
+> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, tek örnek istekle uçtan uca akış (taslak, onay, gönderim, yeniden deneme) ve izni geri çekme çalışıyor. Hız sınırı, gerçek LLM, `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 
@@ -53,6 +53,24 @@ Mesajlar hızlı gittiği için önce worker'ı durdurun:
 5. `docker compose start worker`
 
 Dashboard'da o mesaj "izin olmadığı için atlandı" olarak görünür, provider'a gitmez.
+
+### Provider hatalarını deneme
+
+Mock provider isteklerin bir kısmında bilerek hata verir. Oranları değiştirmek için `.env` dosyasına yazıp `docker compose up -d mockprovider` çalıştırın:
+
+| Değişken | Varsayılan | Anlamı |
+|---|---|---|
+| `MOCK_MIN_DELAY`, `MOCK_MAX_DELAY` | `50ms`, `300ms` | Yanıt süresinin alt ve üst sınırı |
+| `MOCK_ERROR_RATE` | `0.03` | 5xx dönen isteklerin oranı |
+| `MOCK_DROP_RATE` | `0.01` | Mesaj işlendikten sonra yanıtsız kopan bağlantıların oranı |
+
+Gönderim sırasında worker'ı çökertmek için:
+
+```
+docker compose exec worker kill -ABRT 1
+```
+
+Worker kendiliğinden yeniden başlar. Yarım kalan mesajlar bir dakika "Gönderiliyor" görünür, sonra tamamlanır.
 
 ### Health check
 
