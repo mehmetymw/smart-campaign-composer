@@ -71,6 +71,11 @@ func (c *Campaigns) Approve(ctx context.Context, id string, version int) (Campai
 	})
 }
 
+// WithdrawConsent also stops messages that are already queued: every attempt checks the consent.
+func (c *Campaigns) WithdrawConsent(ctx context.Context, userID int64, channel domain.Channel) error {
+	return c.store.WithdrawConsent(ctx, userID, channel)
+}
+
 func (c *Campaigns) Stats(ctx context.Context, id string) (Stats, error) {
 	return c.store.Stats(ctx, id)
 }

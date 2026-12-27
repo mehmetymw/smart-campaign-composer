@@ -20,6 +20,7 @@ func NewHandler(campaigns *app.Campaigns, ping func(context.Context) error) http
 	mux.HandleFunc("GET /api/campaigns/{id}", getCampaign(campaigns))
 	mux.HandleFunc("POST /api/campaigns/{id}/approve", approveCampaign(campaigns))
 	mux.HandleFunc("GET /api/campaigns/{id}/stats", getStats(campaigns))
+	mux.HandleFunc("DELETE /api/users/{id}/consents/{channel}", withdrawConsent(campaigns))
 	return mux
 }
 

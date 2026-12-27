@@ -69,7 +69,8 @@ type CampaignSummary struct {
 }
 
 var (
-	ErrNotFound = errors.New("campaign not found")
+	ErrNotFound     = errors.New("campaign not found")
+	ErrUserNotFound = errors.New("user not found")
 	// ErrRequestEmpty and ErrRequestTooLong reject a campaign request before it is saved.
 	ErrRequestEmpty   = errors.New("campaign request is empty")
 	ErrRequestTooLong = errors.New("campaign request is too long")
@@ -94,6 +95,8 @@ type Store interface {
 	Stats(ctx context.Context, id string) (Stats, error)
 	// EndPreparation marks the campaign as stopped or failed.
 	EndPreparation(ctx context.Context, id string, status Status, reason Reason) error
+	// WithdrawConsent returns ErrUserNotFound for an unknown user.
+	WithdrawConsent(ctx context.Context, userID int64, channel domain.Channel) error
 }
 
 // LLM writes the rule and the content. Its output is untrusted.

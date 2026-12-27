@@ -128,7 +128,7 @@ func validateChannels(channels []Channel) error {
 		return errors.New("the channel list is empty")
 	}
 	for i, c := range channels {
-		if !c.valid() {
+		if !c.Valid() {
 			return fmt.Errorf("unknown channel %q", c)
 		}
 		if slices.Contains(channels[:i], c) {
