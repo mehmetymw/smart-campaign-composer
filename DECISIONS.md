@@ -293,7 +293,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Elenen:** İçeriği de JSON olarak almak.
 
 ## K-043 Geçersiz çıktı bir kez düzelttirilir, hazırlık 3 dakikayla sınırlıdır
-2026-12-27 · Geçerli
+2026-12-27 · Geçerli, K-051 ile netleştirildi
 
 **Karar:** Kural yine geçersizse kampanya başarısız olur. İçerik yine geçersizse taslak engelli açılır, pazarlamacı düzeltir veya yeniden ürettirir. Süre dolunca LLM isteği iptal edilir ve kampanya başarısız olur. Başka modele sessizce geçilmez.
 **Neden:** Kural elle düzenlenemez (K-013), içerik düzenlenebilir. Süre sınırı olmasaydı API çökünce kampanya hazırlıkta takılı kalırdı.
@@ -344,3 +344,10 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 
 **Karar:** İzni kapatmak için küçük bir API ucu yeterlidir, arayüzde ekran yapılmaz. Nasıl deneneceği README'de anlatılır.
 **Değişme nedeni:** Amaç, iznin gönderim sırasında geri çekilmesini gösterebilmek. Bunun için arayüzde kullanıcı arama ekranı gerekmez.
+
+## K-051 "Yeniden üret" kuralı korur
+2026-12-27 · Geçerli, K-043'ü netleştirir
+
+**Karar:** Yeniden üretimde yalnızca içerik çağrısı yapılır, doğrulanmış kural aynen kalır.
+**Neden:** Pazarlamacı yalnızca metni beğenmemiştir. LLM aynı isteğe farklı yanıt verebildiği için kural da yeniden üretilseydi kitle habersizce değişebilirdi. Kitleyi değiştirmenin yolu isteği yeniden yazmaktır (K-013).
+**Elenen:** Kuralı ve içeriği birlikte yeniden üretmek.

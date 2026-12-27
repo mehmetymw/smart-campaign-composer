@@ -61,7 +61,7 @@ Beklenen sonuç:
 - **ICR-7** Oran yalnızca sayı ve yüzde işaretinden tanınır (`%30`, `30%`, `30 %`, `%12,5`), kelimelere bakılmaz. Yazım değil sayı karşılaştırılır. İstekte bu biçimde oran bulunamazsa ("yarı fiyatına" gibi) sistem engellemez, uyarır ve pazarlamacıdan uyarıyı ayrıca onaylamasını ister. Uyarı indirimsiz kampanyalarda da çıkar, çünkü sistem ikisini ayırt edemez.
 - **ICR-8** Oranı pazarlamacı elle değiştirirse sistem engellemez, uyarır ve uyarıyı ayrıca onaylatır.
 - **ICR-9** İçerik üretilirken ekrana akar. Üretim bitip doğrulama geçene kadar onaylanamaz.
-- **ICR-10** Pazarlamacı içeriği elle düzenleyebilir. Düzenlenen içerik uzunluk ve değişken kurallarına göre yeniden doğrulanır. Pazarlamacı içeriği yeniden ürettirebilir, elle yaptığı değişiklikler silineceği için önce sorulur.
+- **ICR-10** Pazarlamacı içeriği elle düzenleyebilir. Düzenlenen içerik uzunluk ve değişken kurallarına göre yeniden doğrulanır. Pazarlamacı içeriği yeniden ürettirebilir, elle yaptığı değişiklikler silineceği için önce sorulur. Yeniden üretim kuralı değiştirmez, yalnızca içeriği üretir.
 - **ICR-11** İçerik isteğin dilinde üretilir. Bir kampanya tek dilde olur, bütün alıcılara aynı metin gider (kişiselleştirme dışında).
 - **ICR-12** Sınır aşıldığı için onay engellenirse ekranda metnin kaç karakter kısaltılması gerektiği gösterilir.
 

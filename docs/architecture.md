@@ -21,7 +21,7 @@ Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirement
 |---|---|---|
 | `domain` | Kural doğrulama ve açıklama, içerik ve oran denetimi, kişiselleştirme, yeniden deneme kararı | Yok |
 | `app` | Akışlar ve interface'ler: veritabanı, LLM, mesaj provider'ı | `domain` |
-| `postgres` | Sorgular, kuralın SQL'e çevrilmesi, kuyruktan iş alma | `app`, `domain` |
+| `postgres` | Migration, seed, sorgular, kuralın SQL'e çevrilmesi, kuyruktan iş alma | `app`, `domain` |
 | `llm` | Anthropic ve mock LLM | `app`, `domain` |
 | `provider` | Mesaj provider'ının HTTP istemcisi | `app`, `domain` |
 | `httpapi` | API uçları ve SSE | `app`, `domain` |
@@ -91,11 +91,13 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 
 | Durum | Anlamı | Sonrası |
 |---|---|---|
-| `preparing` | LLM kuralı ve içeriği üretiyor | `draft`, `stopped`, `failed` |
+| `preparing` | LLM kuralı ve içeriği üretiyor. "Yeniden üret" ile gelindiyse yalnızca içeriği | `draft`, `stopped`, `failed` |
 | `stopped` | Karşılanamayan istek veya belirtilmemiş kitle | Son |
 | `failed` | LLM hatası, geçersiz kural veya süre aşımı | "Yeniden dene" ile `preparing` |
 | `draft` | Önizleme, düzenleme, onay | `approved`, "Yeniden üret" ile `preparing` |
 | `approved` | Mesajlar kuyrukta veya bitti | Son |
+
+"Yeniden üret" doğrulanmış kuralı korur, kural çağrısı yapılmaz (K-051).
 
 "Gönderiliyor", "tamamlandı" ve "onaylanabilir mi" saklanmaz, her seferinde hesaplanır.
 
@@ -217,7 +219,7 @@ Tek transaction'dır:
 
 **Seed:** Yalnızca `users` tablosu boşsa ve tek transaction'da çalışır, yarım veri bırakmaz. Her kurulumda aynı 5.000 kullanıcı oluşur, tarihler kurulum anına göre hesaplanır. Dörtte biri İstanbul'dadır. İzinler: %70 iki kanal, %10 yalnızca SMS, %10 yalnızca e-posta, %10 hiçbiri. Telefonlar uydurma, e-postalar `example.com` altındadır.
 
-Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içinde HTML veya `{{first_name}}` geçen ad, boş şehir, provider'ın geçersiz saydığı birkaç numara, 20 gün önce sipariş verip 5 gün önce sepete ekleyen kişi (K-046).
+Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içinde HTML veya `{{first_name}}` geçen ad, boş şehir, provider'ın geçersiz saydığı birkaç numara (`+90000` ile başlayanlar), 20 gün önce sipariş verip 5 gün önce sepete ekleyen kişi (K-046).
 
 **Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", desteklenmeyen kriter, ölçüsüz ifade, İngilizce istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
 
