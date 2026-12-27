@@ -24,7 +24,10 @@ const (
 type Reason string
 
 const (
-	ReasonMockLimit      Reason = "mock_limit"
+	ReasonMockLimit Reason = "mock_limit"
+	// ReasonUnsupported comes with Campaign.Unsupported.
+	ReasonUnsupported    Reason = "unsupported"
+	ReasonNoAudience     Reason = "no_audience"
 	ReasonLLMError       Reason = "llm_error"
 	ReasonInvalidRule    Reason = "invalid_rule"
 	ReasonInvalidContent Reason = "invalid_content"
@@ -40,6 +43,8 @@ type Campaign struct {
 	Status  Status
 	Reason  Reason
 	Version int
+	// Unsupported lists the parts of the request that stopped the campaign.
+	Unsupported []domain.Unsupported
 	// Preview is nil until the rule is ready.
 	Preview *Preview
 	// Content is nil until it is written.
@@ -93,8 +98,9 @@ type Store interface {
 	// the campaign is locked. With ErrAudienceChanged it also returns the updated campaign.
 	Approve(ctx context.Context, id string, version int, now time.Time, check func(Campaign) error) (Campaign, error)
 	Stats(ctx context.Context, id string) (Stats, error)
-	// EndPreparation marks the campaign as stopped or failed.
-	EndPreparation(ctx context.Context, id string, status Status, reason Reason) error
+	// EndPreparation marks the campaign as stopped or failed. The rule is nil unless it is what
+	// stopped the campaign.
+	EndPreparation(ctx context.Context, id string, status Status, reason Reason, rule *domain.Rule) error
 	// WithdrawConsent returns ErrUserNotFound for an unknown user.
 	WithdrawConsent(ctx context.Context, userID int64, channel domain.Channel) error
 }

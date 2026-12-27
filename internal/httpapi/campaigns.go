@@ -14,16 +14,23 @@ import (
 const maxBodyBytes = 64 << 10
 
 type campaignResponse struct {
-	ID        string           `json:"id"`
-	CreatedAt time.Time        `json:"created_at"`
-	Request   string           `json:"request"`
-	LLM       string           `json:"llm"`
-	Status    app.Status       `json:"status"`
-	Message   string           `json:"message,omitempty"`
-	Version   int              `json:"version"`
-	Blockers  []string         `json:"blockers"`
-	Preview   *previewResponse `json:"preview"`
-	Content   *contentResponse `json:"content"`
+	ID          string                `json:"id"`
+	CreatedAt   time.Time             `json:"created_at"`
+	Request     string                `json:"request"`
+	LLM         string                `json:"llm"`
+	Status      app.Status            `json:"status"`
+	Message     string                `json:"message,omitempty"`
+	Unsupported []unsupportedResponse `json:"unsupported"`
+	Version     int                   `json:"version"`
+	Blockers    []string              `json:"blockers"`
+	Preview     *previewResponse      `json:"preview"`
+	Content     *contentResponse      `json:"content"`
+}
+
+// unsupportedResponse quotes the request and says why that part cannot be fulfilled.
+type unsupportedResponse struct {
+	Text    string `json:"text"`
+	Message string `json:"message"`
 }
 
 type previewResponse struct {
@@ -124,7 +131,12 @@ func toResponse(c app.Campaign) campaignResponse {
 	response := campaignResponse{
 		ID: c.ID, CreatedAt: c.CreatedAt, Request: c.Request, LLM: c.LLM,
 		Status: c.Status, Message: reasonMessages[c.Reason], Version: c.Version,
-		Blockers: []string{},
+		Unsupported: []unsupportedResponse{}, Blockers: []string{},
+	}
+	for _, u := range c.Unsupported {
+		response.Unsupported = append(response.Unsupported, unsupportedResponse{
+			Text: u.Text, Message: unsupportedMessages[u.Reason],
+		})
 	}
 	for _, blocker := range c.Blockers() {
 		response.Blockers = append(response.Blockers, blockerMessages[blocker])

@@ -28,10 +28,23 @@ var messageRequestTooLong = fmt.Sprintf("Kampanya isteği en fazla %d karakter o
 // reasonMessages are shown to the marketer when a campaign stops or fails.
 var reasonMessages = map[app.Reason]string{
 	app.ReasonMockLimit:      "Mock LLM yalnızca örnek istekleri tanır. Başka bir istek için API key gerekir.",
+	app.ReasonUnsupported:    "İsteğin bazı kısımları karşılanamıyor. İsteği değiştirip yeniden yazın.",
+	app.ReasonNoAudience:     "Kampanyanın kime gideceği yazmıyor. İsteği kitleyi belirterek yeniden yazın. Herkese gidecekse bunu açıkça yazın.",
 	app.ReasonLLMError:       "LLM yanıt vermedi.",
 	app.ReasonInvalidRule:    "LLM geçerli bir kitle kuralı üretemedi.",
 	app.ReasonInvalidContent: "LLM geçerli bir içerik üretemedi.",
 	app.ReasonInternal:       messageInternalError,
+}
+
+// unsupportedMessages explain why a part of the request stopped the campaign.
+var unsupportedMessages = map[domain.UnsupportedReason]string{
+	domain.UnsupportedCriterion: "Bu kriter desteklenmiyor. Kitle; şehir, sepete ekleme, satın alma, toplam harcama ve kayıt tarihiyle seçilebilir.",
+	domain.UnsupportedVague:     "Bu ifadenin ölçüsü yok. Tutar veya süre yazın.",
+	domain.UnsupportedPeriod:    "Bu süre desteklenmiyor. Süreyi \"son 30 gün\" gibi gün, hafta, ay veya yıl olarak yazın.",
+	domain.UnsupportedPlace:     "Yer olarak yalnızca Türkiye'nin 81 ili seçilebilir.",
+	domain.UnsupportedCurrency:  "Tutar yalnızca TL olabilir.",
+	domain.UnsupportedEither:    "Koşullar \"veya\" ile birleştirilemez. \"Veya\" yalnızca şehirler arasında kullanılabilir.",
+	domain.UnsupportedChannel:   "Bu kanal desteklenmiyor. Yalnızca SMS ve e-posta gönderilebilir.",
 }
 
 // blockerMessages say why a draft cannot be approved.

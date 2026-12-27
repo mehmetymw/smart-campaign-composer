@@ -76,6 +76,10 @@ func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Ca
 		c.Reason = *reason
 	}
 	if rule != nil {
+		c.Unsupported = rule.Unsupported
+	}
+	// A rule that stopped the campaign has no counts.
+	if rule != nil && total != nil {
 		c.Preview = &app.Preview{
 			Rule: *rule, Channels: channels, Audience: app.Audience{Total: *total, SMS: *sms, Email: *email},
 		}
@@ -155,10 +159,11 @@ func (s *Store) SaveContent(ctx context.Context, id string, content domain.Conte
 	})
 }
 
-func (s *Store) EndPreparation(ctx context.Context, id string, status app.Status, reason app.Reason) error {
+func (s *Store) EndPreparation(ctx context.Context, id string, status app.Status, reason app.Reason, rule *domain.Rule) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE campaigns SET status = $2, reason = $3 WHERE id = $1 AND status = 'preparing'`,
-		id, status, reason)
+		UPDATE campaigns SET status = $2, reason = $3, rule = coalesce($4, rule)
+		WHERE id = $1 AND status = 'preparing'`,
+		id, status, reason, rule)
 	return expectOneRow(tag.RowsAffected(), err)
 }
 

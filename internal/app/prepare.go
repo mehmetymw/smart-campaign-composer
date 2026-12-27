@@ -72,6 +72,8 @@ type preparationError struct {
 	status Status
 	reason Reason
 	err    error
+	// rule is set if the rule itself says why the campaign has to stop.
+	rule *domain.Rule
 }
 
 func (e *preparationError) Error() string { return e.err.Error() }
@@ -81,13 +83,13 @@ func (c *Campaigns) prepare(ctx context.Context, id, request string) {
 	if err == nil {
 		return
 	}
-	status, reason := Failed, ReasonInternal
+	status, reason, rule := Failed, ReasonInternal, (*domain.Rule)(nil)
 	var known *preparationError
 	if errors.As(err, &known) {
-		status, reason = known.status, known.reason
+		status, reason, rule = known.status, known.reason, known.rule
 	}
 	slog.Warn("preparation ended", "campaign", id, "status", status, "reason", reason, "error", err)
-	if err := c.store.EndPreparation(ctx, id, status, reason); err != nil {
+	if err := c.store.EndPreparation(ctx, id, status, reason, rule); err != nil {
 		slog.Error("save preparation result", "campaign", id, "error", err)
 	}
 }
@@ -95,14 +97,17 @@ func (c *Campaigns) prepare(ctx context.Context, id, request string) {
 func (c *Campaigns) generate(ctx context.Context, id, request string) error {
 	raw, err := c.llm.GenerateRule(ctx, request)
 	if errors.Is(err, ErrUnknownExample) {
-		return &preparationError{Stopped, ReasonMockLimit, err}
+		return &preparationError{status: Stopped, reason: ReasonMockLimit, err: err}
 	}
 	if err != nil {
-		return &preparationError{Failed, ReasonLLMError, err}
+		return &preparationError{status: Failed, reason: ReasonLLMError, err: err}
 	}
 	rule, err := domain.ParseRule(raw)
 	if err != nil {
-		return &preparationError{Failed, ReasonInvalidRule, err}
+		return &preparationError{status: Failed, reason: ReasonInvalidRule, err: err}
+	}
+	if err := checkFulfillable(rule); err != nil {
+		return err
 	}
 	if err := c.store.SavePreview(ctx, id, rule, c.now()); err != nil {
 		return err
@@ -111,12 +116,29 @@ func (c *Campaigns) generate(ctx context.Context, id, request string) error {
 	channels := rule.SelectedChannels()
 	content, err := c.llm.GenerateContent(ctx, request, channels)
 	if err != nil {
-		return &preparationError{Failed, ReasonLLMError, err}
+		return &preparationError{status: Failed, reason: ReasonLLMError, err: err}
 	}
 	if err := checkChannels(content, channels); err != nil {
-		return &preparationError{Failed, ReasonInvalidContent, err}
+		return &preparationError{status: Failed, reason: ReasonInvalidContent, err: err}
 	}
 	return c.store.SaveContent(ctx, id, content)
+}
+
+// checkFulfillable stops the campaign if a part of the request would be ignored or guessed.
+func checkFulfillable(rule domain.Rule) error {
+	switch {
+	case len(rule.Unsupported) > 0:
+		return &preparationError{
+			status: Stopped, reason: ReasonUnsupported, rule: &rule,
+			err: fmt.Errorf("%d parts of the request are not supported", len(rule.Unsupported)),
+		}
+	case rule.Audience == domain.AudienceUnspecified:
+		return &preparationError{
+			status: Stopped, reason: ReasonNoAudience, rule: &rule,
+			err: errors.New("the request names no audience"),
+		}
+	}
+	return nil
 }
 
 // checkChannels requires exactly one message per selected channel.
