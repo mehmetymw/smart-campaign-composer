@@ -23,6 +23,13 @@ var reasonMessages = map[app.Reason]string{
 	app.ReasonInternal:       "Beklenmeyen bir hata oluştu.",
 }
 
+// blockerMessages say why a draft cannot be approved.
+var blockerMessages = map[app.Blocker]string{
+	app.BlockerNoChannel:      "Hiç kanal seçili değil.",
+	app.BlockerMissingContent: "Seçili bir kanalın içeriği yok.",
+	app.BlockerNoRecipients:   "Bu kampanyadan mesaj alacak kimse yok.",
+}
+
 type campaignResponse struct {
 	ID        string           `json:"id"`
 	CreatedAt time.Time        `json:"created_at"`
@@ -31,6 +38,7 @@ type campaignResponse struct {
 	Status    app.Status       `json:"status"`
 	Message   string           `json:"message,omitempty"`
 	Version   int              `json:"version"`
+	Blockers  []string         `json:"blockers"`
 	Preview   *previewResponse `json:"preview"`
 	Content   *contentResponse `json:"content"`
 }
@@ -133,6 +141,10 @@ func toResponse(c app.Campaign) campaignResponse {
 	response := campaignResponse{
 		ID: c.ID, CreatedAt: c.CreatedAt, Request: c.Request, LLM: c.LLM,
 		Status: c.Status, Message: reasonMessages[c.Reason], Version: c.Version,
+		Blockers: []string{},
+	}
+	for _, blocker := range c.Blockers() {
+		response.Blockers = append(response.Blockers, blockerMessages[blocker])
 	}
 	if p := c.Preview; p != nil {
 		response.Preview = &previewResponse{

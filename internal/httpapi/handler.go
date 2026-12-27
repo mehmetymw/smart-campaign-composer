@@ -13,12 +13,13 @@ import (
 // NewHandler returns the API routes. ping checks that the database answers.
 func NewHandler(campaigns *app.Campaigns, ping func(context.Context) error) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health/live", live)
-	mux.HandleFunc("GET /health/ready", ready(ping))
+	mux.Handle("/health/", NewHealthHandler(ping))
 	mux.HandleFunc("GET /api/config", getConfig(campaigns))
 	mux.HandleFunc("POST /api/campaigns", createCampaign(campaigns))
 	mux.HandleFunc("GET /api/campaigns", listCampaigns(campaigns))
 	mux.HandleFunc("GET /api/campaigns/{id}", getCampaign(campaigns))
+	mux.HandleFunc("POST /api/campaigns/{id}/approve", approveCampaign(campaigns))
+	mux.HandleFunc("GET /api/campaigns/{id}/stats", getStats(campaigns))
 	return mux
 }
 
