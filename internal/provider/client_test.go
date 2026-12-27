@@ -34,8 +34,11 @@ func TestOutcomeOfAnswer(t *testing.T) {
 		{"202", answer(202), app.OutcomeAccepted},
 		{"400", answer(400), app.OutcomeRejected},
 		{"422", answer(422), app.OutcomeRejected},
-		{"500", answer(500), app.OutcomeUnknown},
-		{"503", answer(503), app.OutcomeUnknown},
+		{"500", answer(500), app.OutcomeTemporary},
+		{"503", answer(503), app.OutcomeTemporary},
+		{"502", answer(502), app.OutcomeUnknown},
+		{"504", answer(504), app.OutcomeUnknown},
+		{"unreadable answer", answerGarbage, app.OutcomeUnknown},
 		{"connection breaks before the answer", breakConnection, app.OutcomeUnknown},
 		{"answer never comes", neverAnswer, app.OutcomeUnknown},
 	}
@@ -56,11 +59,12 @@ func TestOutcomeOfAnswer(t *testing.T) {
 	}
 }
 
-func TestUnreachableProviderIsUnknown(t *testing.T) {
+// Architecture section 9: without a connection the message cannot have been accepted.
+func TestUnreachableProviderIsTemporary(t *testing.T) {
 	server, _ := newServer(t, nil)
 	server.Close()
-	if got, err := provider.NewClient(server.URL).Send(t.Context(), delivery); got != app.OutcomeUnknown || err == nil {
-		t.Errorf("got outcome %v and error %v, want unknown with an error", got, err)
+	if got, err := provider.NewClient(server.URL).Send(t.Context(), delivery); got != app.OutcomeTemporary || err == nil {
+		t.Errorf("got outcome %v and error %v, want temporary with an error", got, err)
 	}
 }
 
@@ -162,6 +166,16 @@ func newServer(t *testing.T, answer http.HandlerFunc) (*httptest.Server, *atomic
 
 // breakConnection closes the connection after the request has arrived.
 func breakConnection(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+
+// answerGarbage sends something that is not HTTP.
+func answerGarbage(w http.ResponseWriter, _ *http.Request) {
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "garbage\r\n\r\n")
+}
 
 // neverAnswer waits until the client gives up. The server only notices that after reading the body.
 func neverAnswer(_ http.ResponseWriter, r *http.Request) {

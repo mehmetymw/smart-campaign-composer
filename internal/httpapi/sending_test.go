@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/llm"
@@ -38,13 +41,11 @@ func TestExampleRequestReachesEveryoneOnce(t *testing.T) {
 		t.Errorf("before the worker starts: got %+v, want %+v", got, waiting)
 	}
 
-	received := &recorder{provider: mockprovider.NewHandler(), texts: map[string][]string{}}
+	received := &recorder{provider: api.newProvider(t, mockprovider.Faults{}), texts: map[string][]string{}}
 	server := httptest.NewServer(received)
 	defer server.Close()
 	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
-	for deadline := time.Now().Add(20 * time.Second); !api.stats(t, draft.ID).Finished && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	api.waitUntilFinished(t, draft.ID)
 	stopWorker()
 
 	done := stats{Finished: true, Channels: []channelStats{{Channel: "sms", Sent: 2}, {Channel: "email", Sent: 2}}}
@@ -66,6 +67,122 @@ func TestExampleRequestReachesEveryoneOnce(t *testing.T) {
 		if !strings.HasPrefix(texts[0], name+",") {
 			t.Errorf("%s got %q, want it to address %q", to, texts[0], name)
 		}
+	}
+}
+
+// GON-2: the provider accepts every message, but the connection breaks before the first answer.
+func TestLostAnswerDoesNotRepeatTheMessage(t *testing.T) {
+	api := newAPI(t, llm.Mock{})
+	api.insertIstanbulUsersWithCart(t)
+	draft := api.prepare(t, exampleRequest)
+	if status := api.approve(t, draft.ID, draft.Version, nil); status != http.StatusOK {
+		t.Fatalf("approve: got %d, want 200", status)
+	}
+
+	healthy, dropping := api.newProvider(t, mockprovider.Faults{}), api.newProvider(t, mockprovider.Faults{DropRate: 1})
+	var seen sync.Map
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, repeated := seen.LoadOrStore(r.Header.Get("Idempotency-Key"), true); repeated {
+			healthy.ServeHTTP(w, r)
+		} else {
+			dropping.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	api.waitUntilFinished(t, draft.ID)
+	stopWorker()
+
+	want := stats{Finished: true, Channels: []channelStats{{Channel: "sms", Sent: 2}, {Channel: "email", Sent: 2}}}
+	if got := api.stats(t, draft.ID); !got.equal(want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	// Repeats are looked up by address: a second message with a new key would be found too.
+	if got := api.accepted(t); !slices.Equal(got, permitted) {
+		t.Errorf("the provider accepted messages to %q, want %q", got, permitted)
+	}
+}
+
+// KAN-4, KAN-6, K-050: only the given consent of the given user is withdrawn, also for queued messages.
+func TestWithdrawnConsentStopsQueuedMessage(t *testing.T) {
+	api := newAPI(t, llm.Mock{})
+	api.insertIstanbulUsersWithCart(t)
+	draft := api.prepare(t, exampleRequest)
+	if status := api.approve(t, draft.ID, draft.Version, nil); status != http.StatusOK {
+		t.Fatalf("approve: got %d, want 200", status)
+	}
+
+	var user int64 // has both consents
+	if err := api.pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = '1@example.com'`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"999999/consents/sms", "nobody/consents/sms", fmt.Sprintf("%d/consents/fax", user)} {
+		if status := api.withdraw(t, path); status != http.StatusNotFound {
+			t.Errorf("%s: got %d, want 404", path, status)
+		}
+	}
+	for _, when := range []string{"first time", "again"} {
+		if status := api.withdraw(t, fmt.Sprintf("%d/consents/sms", user)); status != http.StatusNoContent {
+			t.Errorf("%s: got %d, want 204", when, status)
+		}
+	}
+
+	server := httptest.NewServer(api.newProvider(t, mockprovider.Faults{}))
+	defer server.Close()
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	api.waitUntilFinished(t, draft.ID)
+	stopWorker()
+
+	want := stats{Finished: true, Channels: []channelStats{{Channel: "sms", Sent: 1, Skipped: 1}, {Channel: "email", Sent: 2}}}
+	if got := api.stats(t, draft.ID); !got.equal(want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	wantAccepted := []string{"email 1@example.com", "email 3@example.com", "sms +905550000002"}
+	if got := api.accepted(t); !slices.Equal(got, wantAccepted) {
+		t.Errorf("the provider accepted messages to %q, want %q", got, wantAccepted)
+	}
+}
+
+// newProvider returns a mock provider. All of them share what they remember.
+func (a api) newProvider(t *testing.T, faults mockprovider.Faults) http.Handler {
+	t.Helper()
+	store, err := mockprovider.NewStore(t.Context(), a.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mockprovider.NewHandler(store, faults)
+}
+
+// accepted returns "channel address" for each message the provider accepted, sorted.
+func (a api) accepted(t *testing.T) []string {
+	t.Helper()
+	rows, err := a.pool.Query(t.Context(), `SELECT channel || ' ' || recipient FROM provider_messages WHERE accepted`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(messages)
+	return messages
+}
+
+func (a api) withdraw(t *testing.T, path string) int {
+	t.Helper()
+	request, err := http.NewRequest(http.MethodDelete, a.url+"/api/users/"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	return decode(t, response, err, nil)
+}
+
+// waitUntilFinished gives up after a while, the check of the final numbers then fails.
+func (a api) waitUntilFinished(t *testing.T, id string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); !a.stats(t, id).Finished && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
