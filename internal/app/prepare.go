@@ -41,6 +41,10 @@ type Campaigns struct {
 	// running ends when the process shuts down.
 	running context.Context
 	stop    context.CancelFunc
+
+	mu sync.Mutex
+	// live has the campaigns that this process is preparing.
+	live map[string]*Live
 }
 
 func NewCampaigns(store Store, llm LLM, now func() time.Time) *Campaigns {
@@ -49,6 +53,7 @@ func NewCampaigns(store Store, llm LLM, now func() time.Time) *Campaigns {
 		PreparationLimit: DefaultPreparationLimit,
 		store:            store, llm: llm, now: now,
 		running: running, stop: stop,
+		live: map[string]*Live{},
 	}
 }
 
@@ -87,7 +92,28 @@ func (c *Campaigns) Prepare(ctx context.Context, id string, version int) (Campai
 
 // start runs the preparation in the background. It outlives the HTTP request that asked for it.
 func (c *Campaigns) start(campaign Campaign) {
-	c.background.Go(func() { c.prepare(campaign) })
+	live := newLive()
+	c.mu.Lock()
+	c.live[campaign.ID] = live
+	c.mu.Unlock()
+	c.background.Go(func() {
+		c.prepare(campaign, live)
+		c.mu.Lock()
+		if c.live[campaign.ID] == live {
+			delete(c.live, campaign.ID)
+		}
+		c.mu.Unlock()
+		// Whoever follows the content reads the campaign now, so the result has to be saved already.
+		live.finish()
+	})
+}
+
+// Live returns the content that is being written, or nil if this process is not preparing the
+// campaign.
+func (c *Campaigns) Live(id string) *Live {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.live[id]
 }
 
 // RecoverPreparations ends preparations whose process has disappeared, until ctx ends.
@@ -145,10 +171,10 @@ type preparationError struct {
 
 func (e *preparationError) Error() string { return e.err.Error() }
 
-func (c *Campaigns) prepare(campaign Campaign) {
+func (c *Campaigns) prepare(campaign Campaign, live *Live) {
 	ctx, cancel := context.WithTimeout(c.running, c.PreparationLimit)
 	defer cancel()
-	err := c.generate(ctx, campaign)
+	err := c.generate(ctx, campaign, live)
 	if err == nil {
 		return
 	}
@@ -177,7 +203,7 @@ func (c Campaign) preparation() Preparation {
 }
 
 // generate skips the rule if the campaign has a valid one.
-func (c *Campaigns) generate(ctx context.Context, campaign Campaign) error {
+func (c *Campaigns) generate(ctx context.Context, campaign Campaign, live *Live) error {
 	var rule domain.Rule
 	if campaign.Preview != nil {
 		rule = campaign.Preview.Rule
@@ -194,30 +220,68 @@ func (c *Campaigns) generate(ctx context.Context, campaign Campaign) error {
 		}
 	}
 	// This includes channels that the marketer has turned off, so they can be turned on again.
-	channels := rule.SelectedChannels()
-	content, err := c.llm.GenerateContent(ctx, campaign.Request, channels)
+	content, err := c.writeContent(ctx, campaign.Request, rule.SelectedChannels(), live)
 	if err != nil {
-		return llmError(err)
-	}
-	if err := checkChannels(content, channels); err != nil {
-		return &preparationError{status: Failed, reason: ReasonInvalidContent, err: err}
+		return err
 	}
 	return c.store.SaveContent(ctx, campaign.preparation(), content)
 }
 
+// writeRule gives the LLM one chance to correct an invalid rule. The marketer cannot edit it.
 func (c *Campaigns) writeRule(ctx context.Context, request string) (domain.Rule, error) {
-	raw, err := c.llm.GenerateRule(ctx, request)
-	if errors.Is(err, ErrUnknownExample) {
-		return domain.Rule{}, &preparationError{status: Stopped, reason: ReasonMockLimit, err: err}
+	var correction *Correction
+	for {
+		raw, err := c.llm.GenerateRule(ctx, request, correction)
+		if errors.Is(err, ErrUnknownExample) {
+			return domain.Rule{}, &preparationError{status: Stopped, reason: ReasonMockLimit, err: err}
+		}
+		if err != nil {
+			return domain.Rule{}, llmError(err)
+		}
+		rule, err := domain.ParseRule(raw)
+		if err == nil {
+			return rule, nil
+		}
+		if correction != nil {
+			return domain.Rule{}, &preparationError{status: Failed, reason: ReasonInvalidRule, err: err}
+		}
+		correction = &Correction{Answer: string(raw), Err: err}
 	}
-	if err != nil {
-		return domain.Rule{}, llmError(err)
+}
+
+// writeContent gives the LLM one chance to correct an invalid content. If that fails too, the
+// content becomes a draft that cannot be approved, and the marketer corrects it.
+func (c *Campaigns) writeContent(ctx context.Context, request string, channels []domain.Channel, live *Live) (domain.Content, error) {
+	// If no answer can be read, there are only empty texts to fill in.
+	var last domain.Content
+	for _, channel := range channels {
+		last.Messages = append(last.Messages, domain.Message{Channel: channel})
 	}
-	rule, err := domain.ParseRule(raw)
-	if err != nil {
-		return domain.Rule{}, &preparationError{status: Failed, reason: ReasonInvalidRule, err: err}
+	var correction *Correction
+	for {
+		content, answer, err := c.llm.GenerateContent(ctx, request, channels, correction, live.set)
+		next := &Correction{Answer: answer}
+		switch {
+		case errors.Is(err, ErrContentFormat):
+			next.Err = err
+		case err != nil:
+			return domain.Content{}, llmError(err)
+		default:
+			if err := checkChannels(content, channels); err != nil {
+				return domain.Content{}, &preparationError{status: Failed, reason: ReasonInvalidContent, err: err}
+			}
+			last = content
+			if next.Problems = content.Problems(request, channels); len(next.Problems) == 0 {
+				return content, nil
+			}
+		}
+		if correction != nil {
+			return last, nil
+		}
+		correction = next
+		// The page must not show the invalid texts next to the new ones.
+		live.set(domain.Content{})
 	}
-	return rule, nil
 }
 
 // llmError says why a call to the LLM brought no usable answer.
@@ -226,8 +290,6 @@ func llmError(err error) error {
 	switch {
 	case errors.Is(err, ErrLLMRefused):
 		reason = ReasonLLMRefused
-	case errors.Is(err, ErrContentFormat):
-		reason = ReasonInvalidContent
 	case errors.Is(err, ErrUnknownExample):
 		reason = ReasonMockLimit
 	}

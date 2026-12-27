@@ -53,10 +53,7 @@ func parseContent(answer string, channels []domain.Channel) (domain.Content, err
 	if strings.ContainsRune(answer, 0) {
 		return domain.Content{}, fmt.Errorf("%w: NUL character", app.ErrContentFormat)
 	}
-	content := domain.Content{Messages: make([]domain.Message, len(channels))}
-	for i, channel := range channels {
-		content.Messages[i].Channel = channel
-	}
+	content := emptyContent(channels)
 	// A tag inside a text would reach the recipients.
 	allTags := contentTags(domain.Channels())
 	rest := answer
@@ -77,6 +74,47 @@ func parseContent(answer string, channels []domain.Channel) (domain.Content, err
 		return domain.Content{}, fmt.Errorf("%w: text after the last tag", app.ErrContentFormat)
 	}
 	return content, nil
+}
+
+func emptyContent(channels []domain.Channel) domain.Content {
+	content := domain.Content{Messages: make([]domain.Message, len(channels))}
+	for i, channel := range channels {
+		content.Messages[i].Channel = channel
+	}
+	return content
+}
+
+// partialContent reads an answer that is still being written. The tags are left out, also a
+// half-written one and one in the wrong place.
+func partialContent(answer string, channels []domain.Channel) domain.Content {
+	content := emptyContent(channels)
+	for _, tag := range contentTags(channels) {
+		_, rest, open := strings.Cut(answer, "<"+tag.name+">")
+		if !open {
+			break
+		}
+		text := textBeforeTag(rest)
+		tag.set(&content, strings.TrimSpace(text))
+		_, answer, _ = strings.Cut(rest[len(text):], "</"+tag.name+">")
+	}
+	return content
+}
+
+// textBeforeTag cuts the text off where a tag starts, or where its end may be the start of one.
+func textBeforeTag(text string) string {
+	for i := range len(text) {
+		if text[i] != '<' {
+			continue
+		}
+		for _, tag := range contentTags(domain.Channels()) {
+			for _, marker := range []string{"<" + tag.name + ">", "</" + tag.name + ">"} {
+				if strings.HasPrefix(text[i:], marker) || strings.HasPrefix(marker, text[i:]) {
+					return text[:i]
+				}
+			}
+		}
+	}
+	return text
 }
 
 // cutTag reads the tag at the start of the text and returns what follows it.

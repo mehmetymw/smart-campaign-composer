@@ -3,14 +3,22 @@ package llm
 
 import (
 	"context"
+	"slices"
 	"strings"
+	"time"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
 )
 
+// mockPause leaves enough time to watch the mock write.
+const mockPause = 150 * time.Millisecond
+
 // Mock works without an API key and only knows its own example requests.
-type Mock struct{}
+type Mock struct {
+	// Pause is the time between two words of the content.
+	Pause time.Duration
+}
 
 type mockExample struct {
 	request string
@@ -212,14 +220,36 @@ func (Mock) Examples() []string {
 	return requests
 }
 
-func (Mock) GenerateRule(_ context.Context, request string) ([]byte, error) {
+func (Mock) GenerateRule(_ context.Context, request string, _ *app.Correction) ([]byte, error) {
 	example, err := findExample(request)
 	return []byte(example.rule), err
 }
 
-func (Mock) GenerateContent(_ context.Context, request string, _ []domain.Channel) (domain.Content, error) {
+func (m Mock) GenerateContent(ctx context.Context, request string, _ []domain.Channel,
+	_ *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
 	example, err := findExample(request)
-	return example.content, err
+	if err != nil {
+		return domain.Content{}, "", err
+	}
+	return example.content, "", m.write(ctx, example.content, show)
+}
+
+// write shows the content word by word.
+func (m Mock) write(ctx context.Context, content domain.Content, show func(domain.Content)) error {
+	written := domain.Content{Salutation: content.Salutation}
+	for i, message := range content.Messages {
+		written.Messages = append(written.Messages, domain.Message{Channel: message.Channel, Subject: message.Subject})
+		for word := range strings.SplitAfterSeq(message.Body, " ") {
+			written.Messages[i].Body += word
+			show(domain.Content{Salutation: written.Salutation, Messages: slices.Clone(written.Messages)})
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(m.Pause):
+			}
+		}
+	}
+	return nil
 }
 
 func findExample(request string) (mockExample, error) {

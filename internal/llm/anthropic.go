@@ -39,7 +39,7 @@ var (
 func New(apiKey, model string) app.LLM {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return Mock{}
+		return Mock{Pause: mockPause}
 	}
 	return NewAnthropic(apiKey, model)
 }
@@ -68,27 +68,37 @@ func (a *Anthropic) Name() string { return a.model }
 
 func (*Anthropic) Examples() []string { return nil }
 
-func (a *Anthropic) GenerateRule(ctx context.Context, request string) ([]byte, error) {
-	text, err := a.ask(ctx, "rule", rulePrompt, request, anthropic.OutputConfigParam{
+func (a *Anthropic) GenerateRule(ctx context.Context, request string, correction *app.Correction) ([]byte, error) {
+	text, err := a.ask(ctx, "rule", rulePrompt, request, correction, anthropic.OutputConfigParam{
 		Effort: effort,
 		Format: anthropic.JSONOutputFormatParam{Schema: ruleSchema},
-	})
+	}, nil)
 	return []byte(text), err
 }
 
-func (a *Anthropic) GenerateContent(ctx context.Context, request string, channels []domain.Channel) (domain.Content, error) {
+func (a *Anthropic) GenerateContent(ctx context.Context, request string, channels []domain.Channel,
+	correction *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
 	system := contentPrompt + contentFormat(channels)
-	text, err := a.ask(ctx, "content", system, request, anthropic.OutputConfigParam{Effort: effort})
+	answer, err := a.ask(ctx, "content", system, request, correction, anthropic.OutputConfigParam{Effort: effort},
+		func(text string) { show(partialContent(text, channels)) })
 	if err != nil {
-		return domain.Content{}, err
+		return domain.Content{}, "", err
 	}
-	return parseContent(text, channels)
+	content, err := parseContent(answer, channels)
+	return content, answer, err
 }
 
 // ask returns the answer to a campaign request. An answer that is refused or cut off is an error.
-func (a *Anthropic) ask(ctx context.Context, call, system, request string, output anthropic.OutputConfigParam) (string, error) {
+// If show is not nil, it gets everything written so far during the call.
+func (a *Anthropic) ask(ctx context.Context, call, system, request string, correction *app.Correction,
+	output anthropic.OutputConfigParam, show func(string)) (string, error) {
 	// The request is untrusted. As a JSON string it cannot end early and pose as instructions.
 	input, err := json.Marshal(map[string]string{"campaign_request": request})
+	if err != nil {
+		return "", err
+	}
+	messages := []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(string(input)))}
+	more, err := correctionMessages(correction)
 	if err != nil {
 		return "", err
 	}
@@ -96,13 +106,13 @@ func (a *Anthropic) ask(ctx context.Context, call, system, request string, outpu
 		Model:        a.model,
 		MaxTokens:    maxTokens,
 		System:       []anthropic.TextBlockParam{{Text: system}},
-		Messages:     []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(string(input)))},
+		Messages:     append(messages, more...),
 		OutputConfig: output,
 	}
-	message, err := a.send(ctx, call, params)
+	message, err := a.send(ctx, call, params, show)
 	if err == nil && message.StopReason == anthropic.StopReasonSchemaEnforcementFailed {
 		// The request is valid, so the same one can succeed the second time.
-		message, err = a.send(ctx, call, params)
+		message, err = a.send(ctx, call, params, show)
 	}
 	if err != nil {
 		return "", err
@@ -114,23 +124,56 @@ func (a *Anthropic) ask(ctx context.Context, call, system, request string, outpu
 	default:
 		return "", fmt.Errorf("the answer is not complete: stop reason %q", message.StopReason)
 	}
+	text := answerText(message)
+	// The API does not accept a blank text back, so there could be no correction either.
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("the answer has no text")
+	}
+	return text, nil
+}
+
+// answerText returns the first text of the answer. The blocks before it hold the thinking.
+func answerText(message *anthropic.Message) string {
 	for _, block := range message.Content {
-		if text, ok := block.AsAny().(anthropic.TextBlock); ok {
-			return text.Text, nil
+		if block.Type == "text" {
+			return block.Text
 		}
 	}
-	return "", errors.New("the answer has no text")
+	return ""
 }
 
 // send relies on the SDK to retry connection errors, 429 and 5xx.
-func (a *Anthropic) send(ctx context.Context, call string, params anthropic.MessageNewParams) (*anthropic.Message, error) {
-	message, err := a.client.Messages.New(ctx, params)
+func (a *Anthropic) send(ctx context.Context, call string, params anthropic.MessageNewParams, show func(string)) (*anthropic.Message, error) {
+	var message *anthropic.Message
+	var err error
+	if show == nil {
+		message, err = a.client.Messages.New(ctx, params)
+	} else {
+		message, err = a.stream(ctx, params, show)
+	}
 	if err != nil {
 		return nil, err
 	}
 	slog.Info("llm answered", "call", call, "model", a.model, "stop_reason", message.StopReason,
 		"input_tokens", message.Usage.InputTokens, "output_tokens", message.Usage.OutputTokens)
 	return message, nil
+}
+
+// stream gets the answer piece by piece. If the connection breaks off, the stop reason is missing.
+func (a *Anthropic) stream(ctx context.Context, params anthropic.MessageNewParams, show func(string)) (*anthropic.Message, error) {
+	stream := a.client.Messages.NewStreaming(ctx, params)
+	defer stream.Close()
+	message := &anthropic.Message{}
+	for stream.Next() {
+		event := stream.Current()
+		if err := message.Accumulate(event); err != nil {
+			return nil, err
+		}
+		if event.Type == "content_block_delta" && event.Delta.Type == "text_delta" {
+			show(answerText(message))
+		}
+	}
+	return message, stream.Err()
 }
 
 // buildRuleSchema adds the lists that the domain owns to the schema file. The rest stays raw,

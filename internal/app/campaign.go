@@ -142,8 +142,20 @@ type LLM interface {
 	Name() string
 	// Examples returns the only requests a mock understands, or nil for a real LLM.
 	Examples() []string
-	// GenerateRule returns the rule as JSON. Both calls may return ErrLLMRefused.
-	GenerateRule(ctx context.Context, request string) ([]byte, error)
-	// GenerateContent returns ErrContentFormat if the answer cannot be read.
-	GenerateContent(ctx context.Context, request string, channels []domain.Channel) (domain.Content, error)
+	// GenerateRule returns the rule as JSON. Both calls may return ErrLLMRefused, and both get a
+	// correction if the previous answer was not valid.
+	GenerateRule(ctx context.Context, request string, correction *Correction) ([]byte, error)
+	// GenerateContent also returns the answer as the LLM wrote it. With ErrContentFormat the
+	// answer cannot be read. During the call it hands everything written so far to show.
+	GenerateContent(ctx context.Context, request string, channels []domain.Channel, correction *Correction,
+		show func(domain.Content)) (content domain.Content, answer string, err error)
+}
+
+// Correction tells the LLM what was wrong with its previous answer.
+type Correction struct {
+	Answer string
+	// Err is set if the answer could not be read as a whole.
+	Err error
+	// Problems are those of a content that could be read.
+	Problems []domain.Problem
 }
