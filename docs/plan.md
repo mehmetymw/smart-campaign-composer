@@ -35,7 +35,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Sistem `.env` olmadan açılır. Yeniden başlatınca veri çoğalmaz.
 - **Testler:** seed sayısı, dağılımı ve tekrarı, benzersizlik, veritabanı kapalıyken health
 
-### [ ] 2. İstekten taslağa
+### [x] 2. İstekten taslağa
 
 - **Yazılacak:** Mock LLM'de yalnızca gereksinimlerin 1. bölümündeki istek; şehir, sepet ve satın alma kriterleri; kuralın doğrulanması, açıklaması ve SQL'i; hazır içerik; sade arayüz (mimari 2, 3, 11)
 - **Karşıladığı:** KIT-1, 8, 9, 11; LLM-2, 8; K-029, 030, 047

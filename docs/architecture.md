@@ -56,7 +56,8 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 | `signup` | `did`, `did_not` | Süre |
 | `total_spend` | `gt`, `gte`, `lt`, `lte` | TL tutarı, isteğe bağlı süre |
 
-- **Birleşme:** Kriterler "ve" ile birleşir, aynı tür birden fazla kez geçebilir. Tek istisna `city in`: birden fazlası geçersizdir, şehirler tek listede durur.
+- **Alanlar:** Dördü de zorunludur. Eksik alan kuralı geçersiz yapar, çünkü LLM bir şeyi atlamış olabilir.
+- **Birleşme:** Kriterler "ve" ile birleşir, aynı tür birden fazla kez geçebilir. Tek istisna `city in`: birden fazlası geçersizdir, şehirler tek listede durur. Listede aynı şehir iki kez geçemez.
 - **Kitle:** `audience` üç değerden biridir:
   - `filtered`: En az bir kriter ister.
   - `all`: Açıkça herkes istenmiştir. Kriterle birlikte gelirse kural geçersizdir.
@@ -64,7 +65,7 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 - **Kanal:** `channels: null`, istekte kanal yazmadığı anlamına gelir. Backend iki kanalı da seçer.
 - **Karşılanamayan istek:** `unsupported` listesinde istekten alınan parça ve neden kodu bulunur. Liste doluysa akış durur, Türkçe mesajı backend üretir. İstekteki tek kriter desteklenmiyorsa `criteria` boş kalır, bu durumda kural geçersiz sayılmaz.
 - **Durma ve hata farkı:** `unsupported` ve `unspecified` kampanyayı `stopped` yapar, çünkü sorun istektedir. Geçersiz kural LLM'in hatasıdır, önce düzeltme istenir (bölüm 6).
-- **Süre:** Birimler gün, hafta (7 gün), ay (30 gün) ve yıldır (365 gün). Güne backend çevirir.
+- **Süre:** Birimler gün, hafta (7 gün), ay (30 gün) ve yıldır (365 gün). Güne backend çevirir. Tam sürenin başladığı an da dahildir. Süre en az 1, en fazla 36.500 gündür (yaklaşık 100 yıl), dışındaki değer kuralı geçersiz yapar.
 - **Açıklama:** Her kriterin süresini yazar, süre yoksa "tüm zamanlar" der. Harcamada `lt` ve `lte` için, o sürede hiç alışveriş yapmayanların da dahil olduğunu yazar.
 
 **SQL:** Her kriter türünün `postgres` paketinde sabit bir SQL parçası vardır, değerler yalnızca parametre olarak girer. Önizleme sayıları ve onaydaki kitle aynı sorgu üreticisinden çıkar. Bir hesaplamadaki bütün kriterler aynı "şimdi" değerini kullanır.
@@ -76,7 +77,7 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 | `users` | ad, telefon, e-posta, şehir, kayıt tarihi, SMS izni, e-posta izni |
 | `cart_events` | kullanıcı, zaman |
 | `orders` | kullanıcı, tutar (kuruş), zaman |
-| `campaigns` | istek metni, kural, seçili kanallar, hitap, önizleme sayıları, durum, sürüm, hazırlık numarası ve bitiş zamanı, içeriği üreten LLM |
+| `campaigns` | istek metni, kural, seçili kanallar, hitap, önizleme sayıları, durum, durma veya hata nedeni, sürüm, hazırlık numarası ve bitiş zamanı, içeriği üreten LLM |
 | `campaign_contents` | kampanya, kanal, konu, gövde, elle düzenlendi mi |
 | `messages` | kampanya, kullanıcı, kanal, ad ve adres kopyası, durum, neden, son durum zamanı, deneme bilgisi |
 | `send_slots` | kanal, sıradaki çıkış zamanı, duraklatma bitişi |
