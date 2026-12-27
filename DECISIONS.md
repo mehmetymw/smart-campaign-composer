@@ -346,7 +346,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Değişme nedeni:** Amaç, iznin gönderim sırasında geri çekilmesini gösterebilmek. Bunun için arayüzde kullanıcı arama ekranı gerekmez.
 
 ## K-051 "Yeniden üret" kuralı korur
-2026-12-27 · Geçerli, K-043'ü netleştirir
+2026-12-27 · Geçerli, K-043'ü netleştirir, K-056 ile genişletildi
 
 **Karar:** Yeniden üretimde yalnızca içerik çağrısı yapılır, doğrulanmış kural aynen kalır.
 **Neden:** Pazarlamacı yalnızca metni beğenmemiştir. LLM aynı isteğe farklı yanıt verebildiği için kural da yeniden üretilseydi kitle habersizce değişebilirdi. Kitleyi değiştirmenin yolu isteği yeniden yazmaktır (K-013).
@@ -381,3 +381,10 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Karar:** Metinde `{{first_name}}` dışında, hitapta ise herhangi bir yerde `{` veya `}` varsa onay engellenir.
 **Neden:** `{first_name}` gibi yanlış yazılmış bir değişken adla değiştirilmez ve bütün alıcılara olduğu gibi giderdi.
 **Bedeli:** Mesajda süslü parantez hiç kullanılamaz.
+
+## K-056 "Yeniden dene" de geçerli kuralı korur
+2026-12-28 · Geçerli, K-051'i genişletir
+
+**Karar:** Kural doğrulandıktan sonra içerik çağrısı başarısız olursa yeniden deneme yalnızca içeriği üretir. Kural yoksa veya geçersizse baştan başlar.
+**Neden:** Pazarlamacı kitleyi ekranda görmüştür, kural yeniden üretilseydi habersizce değişebilirdi. Bir ücretli çağrı da eksilir.
+**Elenen:** Hazırlığı her zaman baştan başlatmak.

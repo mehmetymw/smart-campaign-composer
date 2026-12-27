@@ -80,7 +80,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Uzun metin onayı engeller. Elle değiştirilen oran, uyarı kabul edilmeden onaylanamaz.
 - **Testler:** sınırdaki uzunluklar, oran yazımları, boş, uzun ve HTML içeren adlar, iki sekmede düzenleme
 
-### [ ] 8. Canlı içerik ve hazırlık süreci
+### [x] 8. Canlı içerik ve hazırlık süreci
 
 - **Yazılacak:** SSE, düzeltme isteği, 3 dakika sınırı, yeniden dene ve yeniden üret (mimari 5, 6, 10)
 - **Karşıladığı:** ICR-9; ICR-10'un yeniden üretme kısmı; LLM-7; K-043, 044, 051

@@ -96,13 +96,13 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 
 | Durum | Anlamı | Sonrası |
 |---|---|---|
-| `preparing` | LLM kuralı ve içeriği üretiyor. "Yeniden üret" ile gelindiyse yalnızca içeriği | `draft`, `stopped`, `failed` |
+| `preparing` | LLM kuralı ve içeriği üretiyor. Geçerli kural varsa yalnızca içeriği | `draft`, `stopped`, `failed` |
 | `stopped` | Karşılanamayan istek veya belirtilmemiş kitle | Son |
-| `failed` | LLM hatası, geçersiz kural veya süre aşımı | "Yeniden dene" ile `preparing` |
+| `failed` | LLM hatası, geçersiz kural, süre aşımı veya API'nin kapanması | "Yeniden dene" ile `preparing`. LLM isteği reddettiyse son |
 | `draft` | Önizleme, düzenleme, onay | `approved`, "Yeniden üret" ile `preparing` |
 | `approved` | Mesajlar kuyrukta veya bitti | Son |
 
-"Yeniden üret" doğrulanmış kuralı korur, kural çağrısı yapılmaz (K-051).
+"Yeniden üret" ve "Yeniden dene" doğrulanmış kuralı, kişi sayılarını ve kapatılan kanalları korur, kural çağrısı yapılmaz (K-051, K-056). İkisi de sürümü artırır ve eski içeriği siler.
 
 "Gönderiliyor", "tamamlandı" ve "onaylanabilir mi" saklanmaz, her seferinde hesaplanır.
 
@@ -118,11 +118,12 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 - Önce `stop_reason` kontrol edilir. Yanıt reddedildiyse veya yarıda kesildiyse çıktı kullanılmaz ve kampanya `failed` olur. Ret ayrı bir nedendir (`llm_refused`), çünkü aynı isteği yeniden denemek işe yaramaz.
 - `schema_enforcement_failed` gelirse çıktı atılır, istek bir kez daha gönderilir. Bu, aşağıdaki düzeltme hakkından düşmez.
 - İçerikte beklenen etiketler tam ve sırayla gelmelidir, başka metin varsa içerik geçersizdir.
-- Çıktı doğrulamadan geçmezse hata eklenerek bir kez düzeltme istenir.
-- Kural yine geçersizse kampanya `failed` olur. İçerik yine geçersizse taslak engelli açılır, pazarlamacı elle düzeltir veya yeniden ürettirir (K-043).
+- Çıktı doğrulamadan geçmezse önceki yanıt ve hatalar eklenerek bir kez düzeltme istenir. İçerikte yalnızca engeller düzelttirilir, uyarılar pazarlamacıya kalır.
+- Kural yine geçersizse kampanya `failed` olur. İçerik yine geçersizse taslak engelli açılır, pazarlamacı elle düzeltir veya yeniden ürettirir (K-043). Taslakta okunabilen son yanıt durur, hiçbiri okunamadıysa metinler boştur.
+- Düzeltme çağrısı hata verirse veya yanıt tamamen boşsa kampanya `failed` olur.
 - Bağlantı hatası, 429 ve 5xx için yalnızca SDK'nın kendi tekrarları kullanılır.
 
-**Süre:** Hazırlığın toplam süresi 3 dakikadır. Süre dolunca LLM isteği iptal edilir. API çökerse kampanyayı veritabanındaki bitiş zamanı kurtarır: API açılışta ve düzenli aralıklarla süresi geçenleri `failed` yapar. Her hazırlık yeni numara alır, eski bir hazırlık sonucunu yazamaz.
+**Süre:** Hazırlığın toplam süresi 3 dakikadır. Süre dolunca LLM isteği iptal edilir. API çökerse kampanyayı veritabanındaki bitiş zamanı kurtarır: API açılışta ve 10 saniyede bir süresi geçenleri `failed` yapar. API düzgün kapanırsa süren hazırlıkları beklemeden `failed` yapar. Her hazırlık yeni numara alır, eski veya bitmiş bir hazırlık sonucunu yazamaz.
 
 **Model:** Varsayılan `claude-opus-5-6`, `LLM_MODEL` ortam değişkeniyle değişir. `ANTHROPIC_API_KEY` varsa gerçek LLM, yoksa mock çalışır. SDK ortamdan başka ayar okumaz. Her çağrının modeli, `stop_reason` değeri ve token sayısı loglanır, istek metni loglanmaz. Effort kodda açıkça yazılır, iki çağrıda da `medium` ile başlar.
 
@@ -217,9 +218,9 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 ## 10. Canlı takip
 
-**İçerik (SSE):** Üretilen metin API'nin belleğinde tutulur. Bağlanan tarayıcıya önce o ana kadarki metnin tamamı gider ve ekrandakinin yerine geçer, sonra devamı akar. Üretim bittiyse bitti bilgisi gelir. LLM düşünürken bağlantı düzenli boş sinyalle açık tutulur. Düzeltme başlarsa ekrandaki metin temizlenir. Akış bitince arayüz kampanyayı API'den yeniden okur.
+**İçerik (SSE):** Üretilen metin API'nin belleğinde tutulur. Bağlanan tarayıcıya önce o ana kadarki metnin tamamı gider ve ekrandakinin yerine geçer, sonra devamı akar. Üretim bitip kampanya kaydedilince bitti bilgisi gelir. Bu süreçte üretim yoksa yanıt 204'tür, arayüz kampanyayı saniyede bir okumayı sürdürür ve üretim sürüyorsa yeniden bağlanır. LLM düşünürken bağlantı 15 saniyede bir boş sinyalle açık tutulur. Düzeltme başlarsa ekrandaki metin temizlenir. Akış bitince arayüz kampanyayı API'den yeniden okur.
 
-`web` sunucusu bu akışı biriktirmeden ve sıkıştırmadan iletir, yoksa metin ekrana parça parça değil topluca gelirdi. Bağlantı zaman aşımı, boş sinyalin aralığından uzundur.
+`web` sunucusu bu akışı biriktirmeden ve sıkıştırmadan iletir, bunu yanıttaki `X-Accel-Buffering: no` başlığı sağlar. Yoksa metin ekrana parça parça değil topluca gelirdi. Bağlantı zaman aşımı, boş sinyalin aralığından uzundur.
 
 **Dashboard:** Sayıları saniyede bir okur, önceki yanıt gelmeden yenisini istemez, bütün mesajlar son duruma gelince durur. Kanal başına durum sayılarını, nedenleri ve kanal durmuşsa kalan süreyi gösterir (K-044).
 
@@ -231,7 +232,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 | `GET /api/campaigns`, `GET /api/campaigns/{id}` | Liste ve ayrıntı, engeller ve uyarılarla |
 | `GET /api/campaigns/{id}/stream` | İçerik akışı (SSE) |
 | `PATCH /api/campaigns/{id}` | İçerik, hitap veya kanal değiştirir |
-| `POST /api/campaigns/{id}/prepare` | Yeniden dene veya yeniden üret |
+| `POST /api/campaigns/{id}/prepare` | Sürümle, yeniden dene veya yeniden üret |
 | `POST /api/campaigns/{id}/approve` | Sürüm ve kabul edilen uyarılarla onaylar |
 | `GET /api/campaigns/{id}/stats` | Dashboard sayıları |
 | `DELETE /api/users/{id}/consents/{channel}` | İzni geri çeker, tekrarı zararsızdır |

@@ -105,7 +105,7 @@ Beklenen sonuç:
 - **LLM-4** LLM çıktısı da güvenilmez: backend doğrulamadan kullanılmaz, arayüz HTML olarak yorumlamaz.
 - **LLM-5** LLM'e kullanıcı verisi gönderilmez, yalnızca kampanya isteği ve desteklenen alanların tanımı gider. Geçersiz çıktı için yapılan düzeltme isteğinde önceki çıktı ve doğrulama hatası da gider, bunlar da kişisel veri içermez.
 - **LLM-6** Küçük bir eval seti kuralın, kanalın ve içeriğin doğruluğunu ölçer. Set desteklenmeyen kriter, prompt injection ve Türkçe dışında yazılmış istek örneklerini de içerir. `make eval` ile çalışır ve key ister. Kural beklenenle birebir aynı değilse seed verisinde aynı kullanıcıları seçip seçmediğine bakılır, bu yolla geçenler raporda ayrıca görünür.
-- **LLM-7** Hazırlık 3 dakikada bitmezse LLM isteği iptal edilir ve kampanya başarısız olur. API çökse de kampanya hazırlıkta takılı kalmaz. Pazarlamacı yeniden deneyebilir.
+- **LLM-7** Hazırlık 3 dakikada bitmezse LLM isteği iptal edilir ve kampanya başarısız olur. API çökse de kampanya hazırlıkta takılı kalmaz. Pazarlamacı yeniden deneyebilir. Kural geçerliyse yeniden deneme onu korur, yalnızca içeriği üretir. LLM isteği reddettiyse yeniden deneme sunulmaz.
 - **LLM-8** Kampanya isteği en fazla 2.000 karakterdir.
 
 ## 10. Kurulum ve test
