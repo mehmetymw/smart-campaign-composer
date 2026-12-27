@@ -14,7 +14,7 @@ func withdrawConsent(campaigns *app.Campaigns) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		channel := domain.Channel(r.PathValue("channel"))
 		if !channel.Valid() {
-			writeError(w, http.StatusNotFound, "Kanal sms veya email olmalı.")
+			writeError(w, http.StatusNotFound, messageUnknownChannel)
 			return
 		}
 		userID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -25,7 +25,7 @@ func withdrawConsent(campaigns *app.Campaigns) http.HandlerFunc {
 		}
 		switch {
 		case errors.Is(err, app.ErrUserNotFound):
-			writeError(w, http.StatusNotFound, "Kullanıcı bulunamadı.")
+			writeError(w, http.StatusNotFound, messageUserNotFound)
 		case err != nil:
 			writeInternalError(w, "withdraw consent", err)
 		default:

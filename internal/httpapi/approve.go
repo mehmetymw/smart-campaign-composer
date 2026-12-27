@@ -16,20 +16,20 @@ func approveCampaign(campaigns *app.Campaigns) http.HandlerFunc {
 			Version int `json:"version"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "İstek okunamadı.")
+			writeError(w, http.StatusBadRequest, messageUnreadableRequest)
 			return
 		}
 		campaign, err := campaigns.Approve(r.Context(), r.PathValue("id"), body.Version)
 		var blocked *app.BlockedError
 		switch {
 		case errors.Is(err, app.ErrNotFound):
-			writeError(w, http.StatusNotFound, "Kampanya bulunamadı.")
+			writeError(w, http.StatusNotFound, messageCampaignNotFound)
 		case errors.Is(err, app.ErrStaleVersion):
-			writeError(w, http.StatusConflict, "Kampanya siz bakarken değişti. Güncel halini kontrol edip yeniden onaylayın.")
+			writeError(w, http.StatusConflict, messageStaleVersion)
 		case errors.Is(err, app.ErrNotDraft):
-			writeError(w, http.StatusConflict, "Yalnızca taslak kampanyalar onaylanabilir.")
+			writeError(w, http.StatusConflict, messageNotDraft)
 		case errors.Is(err, app.ErrAudienceChanged):
-			writeError(w, http.StatusConflict, "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın.")
+			writeError(w, http.StatusConflict, messageAudienceChanged)
 		case errors.As(err, &blocked):
 			writeError(w, http.StatusConflict, blockerMessages[blocked.Blockers[0]])
 		case err != nil:
@@ -60,7 +60,7 @@ func getStats(campaigns *app.Campaigns) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stats, err := campaigns.Stats(r.Context(), r.PathValue("id"))
 		if errors.Is(err, app.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "Kampanya bulunamadı.")
+			writeError(w, http.StatusNotFound, messageCampaignNotFound)
 			return
 		}
 		if err != nil {

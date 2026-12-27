@@ -1,0 +1,133 @@
+package httpapi
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"smart-campaign-composer/internal/app"
+	"smart-campaign-composer/internal/domain"
+)
+
+// This file holds every text the API shows to the marketer.
+
+const (
+	messageUnreadableRequest = "İstek okunamadı."
+	messageInternalError     = "Beklenmeyen bir hata oluştu."
+	messageCampaignNotFound  = "Kampanya bulunamadı."
+	messageUserNotFound      = "Kullanıcı bulunamadı."
+	messageUnknownChannel    = "Kanal sms veya email olmalı."
+	messageRequestEmpty      = "Kampanya isteği boş olamaz."
+	messageStaleVersion      = "Kampanya siz bakarken değişti. Güncel halini kontrol edip yeniden onaylayın."
+	messageNotDraft          = "Yalnızca taslak kampanyalar onaylanabilir."
+	messageAudienceChanged   = "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın."
+)
+
+var messageRequestTooLong = fmt.Sprintf("Kampanya isteği en fazla %d karakter olabilir.", app.MaxRequestLength)
+
+// reasonMessages are shown to the marketer when a campaign stops or fails.
+var reasonMessages = map[app.Reason]string{
+	app.ReasonMockLimit:      "Mock LLM yalnızca örnek istekleri tanır. Başka bir istek için API key gerekir.",
+	app.ReasonLLMError:       "LLM yanıt vermedi.",
+	app.ReasonInvalidRule:    "LLM geçerli bir kitle kuralı üretemedi.",
+	app.ReasonInvalidContent: "LLM geçerli bir içerik üretemedi.",
+	app.ReasonInternal:       messageInternalError,
+}
+
+// blockerMessages say why a draft cannot be approved.
+var blockerMessages = map[app.Blocker]string{
+	app.BlockerNoChannel:      "Hiç kanal seçili değil.",
+	app.BlockerMissingContent: "Seçili bir kanalın içeriği yok.",
+	app.BlockerNoRecipients:   "Bu kampanyadan mesaj alacak kimse yok.",
+}
+
+// describeRule explains a valid rule in Turkish, one line per criterion.
+func describeRule(r domain.Rule) []string {
+	if r.Audience == domain.AudienceAll {
+		return []string{"Tüm kullanıcılar"}
+	}
+	lines := make([]string, 0, len(r.Criteria))
+	for _, c := range r.Criteria {
+		lines = append(lines, describeCriterion(c))
+	}
+	return lines
+}
+
+func describeCriterion(c domain.Criterion) string {
+	switch c.Type {
+	case domain.City:
+		if c.Op == domain.NotIn {
+			return "Şehir: " + strings.Join(c.Values, ", ") + " hariç"
+		}
+		return "Şehir: " + strings.Join(c.Values, " veya ")
+	case domain.CartAdd:
+		if c.Op == domain.Did {
+			return "Sepetine ürün eklemiş" + describePeriod(c.Last)
+		}
+		return "Sepetine ürün eklememiş" + describePeriod(c.Last)
+	case domain.Purchase:
+		if c.Op == domain.Did {
+			return "Alışveriş yapmış" + describePeriod(c.Last)
+		}
+		return "Alışveriş yapmamış" + describePeriod(c.Last)
+	case domain.Signup:
+		if c.Op == domain.Did {
+			return "Kayıt olmuş" + describePeriod(c.Last)
+		}
+		return "Kayıt olmamış" + describePeriod(c.Last) + ", yani daha önce kayıt olmuş"
+	case domain.TotalSpend:
+		return describeSpend(c)
+	default:
+		panic("describe: unknown criterion " + string(c.Type))
+	}
+}
+
+func describeSpend(c domain.Criterion) string {
+	var amount string
+	switch c.Op {
+	case domain.MoreThan:
+		amount = fmt.Sprintf("%s'den fazla", formatMoney(*c.Amount))
+	case domain.AtLeast:
+		amount = fmt.Sprintf("en az %s", formatMoney(*c.Amount))
+	case domain.LessThan:
+		amount = fmt.Sprintf("%s'den az", formatMoney(*c.Amount))
+	case domain.AtMost:
+		amount = fmt.Sprintf("en fazla %s", formatMoney(*c.Amount))
+	}
+	line := "Toplam harcaması " + amount + describePeriod(c.Last)
+	if c.Op != domain.LessThan && c.Op != domain.AtMost {
+		return line
+	}
+	// Someone without an order has spent 0 TL, which is easy to overlook (KIT-8).
+	if c.Last == nil {
+		return line + ". Hiç alışveriş yapmayanlar da dahil"
+	}
+	return line + ". Bu sürede hiç alışveriş yapmayanlar da dahil"
+}
+
+var unitNames = map[domain.Unit]string{
+	domain.Day: "gün", domain.Week: "hafta", domain.Month: "ay", domain.Year: "yıl",
+}
+
+func describePeriod(last *domain.Period) string {
+	if last == nil {
+		return " (tüm zamanlar)"
+	}
+	if last.Unit == domain.Day {
+		return fmt.Sprintf(" (son %d gün)", last.Value)
+	}
+	// A month is always 30 days here, so the exact length is worth showing.
+	return fmt.Sprintf(" (son %d %s, %d gün)", last.Value, unitNames[last.Unit], last.Days())
+}
+
+// formatMoney writes an amount the Turkish way: 1.250,50 TL.
+func formatMoney(m domain.Money) string {
+	lira := strconv.FormatInt(int64(m/100), 10)
+	for i := len(lira) - 3; i > 0; i -= 3 {
+		lira = lira[:i] + "." + lira[i:]
+	}
+	if m%100 != 0 {
+		lira += fmt.Sprintf(",%02d", m%100)
+	}
+	return lira + " TL"
+}

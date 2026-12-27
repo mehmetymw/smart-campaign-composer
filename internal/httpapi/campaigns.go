@@ -3,7 +3,6 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -13,22 +12,6 @@ import (
 
 // maxBodyBytes leaves room for the longest request with every character escaped.
 const maxBodyBytes = 64 << 10
-
-// reasonMessages are shown to the marketer when a campaign stops or fails.
-var reasonMessages = map[app.Reason]string{
-	app.ReasonMockLimit:      "Mock LLM yalnızca örnek istekleri tanır. Başka bir istek için API key gerekir.",
-	app.ReasonLLMError:       "LLM yanıt vermedi.",
-	app.ReasonInvalidRule:    "LLM geçerli bir kitle kuralı üretemedi.",
-	app.ReasonInvalidContent: "LLM geçerli bir içerik üretemedi.",
-	app.ReasonInternal:       "Beklenmeyen bir hata oluştu.",
-}
-
-// blockerMessages say why a draft cannot be approved.
-var blockerMessages = map[app.Blocker]string{
-	app.BlockerNoChannel:      "Hiç kanal seçili değil.",
-	app.BlockerMissingContent: "Seçili bir kanalın içeriği yok.",
-	app.BlockerNoRecipients:   "Bu kampanyadan mesaj alacak kimse yok.",
-}
 
 type campaignResponse struct {
 	ID        string           `json:"id"`
@@ -79,15 +62,15 @@ func createCampaign(campaigns *app.Campaigns) http.HandlerFunc {
 			Request string `json:"request"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&body); err != nil {
-			writeError(w, http.StatusBadRequest, "İstek okunamadı.")
+			writeError(w, http.StatusBadRequest, messageUnreadableRequest)
 			return
 		}
 		campaign, err := campaigns.Create(r.Context(), body.Request)
 		switch {
 		case errors.Is(err, app.ErrRequestEmpty):
-			writeError(w, http.StatusBadRequest, "Kampanya isteği boş olamaz.")
+			writeError(w, http.StatusBadRequest, messageRequestEmpty)
 		case errors.Is(err, app.ErrRequestTooLong):
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("Kampanya isteği en fazla %d karakter olabilir.", app.MaxRequestLength))
+			writeError(w, http.StatusBadRequest, messageRequestTooLong)
 		case err != nil:
 			writeInternalError(w, "create campaign", err)
 		default:
@@ -101,7 +84,7 @@ func getCampaign(campaigns *app.Campaigns) http.HandlerFunc {
 		campaign, err := campaigns.Get(r.Context(), r.PathValue("id"))
 		switch {
 		case errors.Is(err, app.ErrNotFound):
-			writeError(w, http.StatusNotFound, "Kampanya bulunamadı.")
+			writeError(w, http.StatusNotFound, messageCampaignNotFound)
 		case err != nil:
 			writeInternalError(w, "get campaign", err)
 		default:
@@ -148,7 +131,7 @@ func toResponse(c app.Campaign) campaignResponse {
 	}
 	if p := c.Preview; p != nil {
 		response.Preview = &previewResponse{
-			Description: p.Rule.Describe(),
+			Description: describeRule(p.Rule),
 			Audience:    audienceResponse(p.Audience),
 		}
 		for _, channel := range p.Channels {
@@ -172,5 +155,5 @@ func writeError(w http.ResponseWriter, status int, message string) {
 
 func writeInternalError(w http.ResponseWriter, action string, err error) {
 	slog.Error(action, "error", err)
-	writeError(w, http.StatusInternalServerError, "Beklenmeyen bir hata oluştu.")
+	writeError(w, http.StatusInternalServerError, messageInternalError)
 }
