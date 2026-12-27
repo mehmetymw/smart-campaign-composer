@@ -1,6 +1,72 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { getConfig, listCampaigns, type Campaign, type CampaignSummary, type Config } from './api'
+import CampaignView from './CampaignView.vue'
+import { statusLabels } from './labels'
+import RequestForm from './RequestForm.vue'
+
+const config = ref<Config>()
+const campaigns = ref<CampaignSummary[]>([])
+const selectedId = ref('')
+const listError = ref('')
+const configError = ref('')
+
+// The open campaign is in the address, so a reload keeps it.
+const readAddress = () => {
+  selectedId.value = location.hash.replace(/^#\/campaigns\//, '').replace(/^#.*/, '')
+}
+
+async function refreshList() {
+  try {
+    campaigns.value = await listCampaigns()
+    listError.value = ''
+  } catch (e) {
+    listError.value = (e as Error).message
+  }
+}
+
+function open(campaign: Campaign) {
+  location.hash = `#/campaigns/${campaign.id}`
+  void refreshList()
+}
+
+onMounted(async () => {
+  window.addEventListener('hashchange', readAddress)
+  readAddress()
+  void refreshList()
+  try {
+    config.value = await getConfig()
+  } catch (e) {
+    configError.value = (e as Error).message
+  }
+})
+onUnmounted(() => window.removeEventListener('hashchange', readAddress))
+</script>
+
 <template>
-  <main>
-    <h1>Smart Campaign Composer</h1>
-    <p>Kampanya ekranı henüz yazılmadı.</p>
-  </main>
+  <header>
+    <h1><a href="#/">Smart Campaign Composer</a></h1>
+    <p v-if="config?.mock" class="notice">
+      Mock LLM çalışıyor: API key yok, yalnızca örnek istekler tanınır.
+    </p>
+  </header>
+  <p v-if="configError || listError" class="error" role="alert">{{ configError || listError }}</p>
+  <div class="layout">
+    <aside>
+      <h2>Kampanyalar</h2>
+      <p v-if="campaigns.length === 0" class="muted">Henüz kampanya yok.</p>
+      <ul>
+        <li v-for="c in campaigns" :key="c.id">
+          <a :href="`#/campaigns/${c.id}`" :class="{ current: c.id === selectedId }">
+            <span class="request">{{ c.request }}</span>
+            <small>{{ statusLabels[c.status] }}</small>
+          </a>
+        </li>
+      </ul>
+    </aside>
+    <main>
+      <CampaignView v-if="selectedId" :key="selectedId" :id="selectedId" @loaded="refreshList" />
+      <RequestForm v-else-if="config" :config="config" @created="open" />
+    </main>
+  </div>
 </template>
