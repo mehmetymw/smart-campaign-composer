@@ -68,7 +68,7 @@ func TestPackageImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pkg := range []string{"domain", "app", "postgres", "llm", "httpapi"} {
+	for _, pkg := range []string{"domain", "app", "postgres", "llm", "provider", "httpapi", "mockprovider"} {
 		if !checked[pkg] {
 			t.Errorf("no file of %s was checked", pkg)
 		}

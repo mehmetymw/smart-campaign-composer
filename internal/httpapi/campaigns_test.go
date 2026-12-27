@@ -138,7 +138,13 @@ func TestUnknownCampaignIsNotFound(t *testing.T) {
 	api := newAPI(t, llm.Mock{})
 	for _, id := range []string{"00000000-0000-4000-8000-000000000000", "not-a-uuid"} {
 		if status := api.get(t, "/api/campaigns/"+id, nil); status != http.StatusNotFound {
-			t.Errorf("%s: got %d, want 404", id, status)
+			t.Errorf("read %s: got %d, want 404", id, status)
+		}
+		if status := api.get(t, "/api/campaigns/"+id+"/stats", nil); status != http.StatusNotFound {
+			t.Errorf("stats of %s: got %d, want 404", id, status)
+		}
+		if status := api.approve(t, id, 1, nil); status != http.StatusNotFound {
+			t.Errorf("approve %s: got %d, want 404", id, status)
 		}
 	}
 }
@@ -200,11 +206,13 @@ func TestConfig(t *testing.T) {
 
 // campaign is the JSON the page reads (web/src/api.ts).
 type campaign struct {
-	ID      string `json:"id"`
-	Request string `json:"request"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
-	Preview *struct {
+	ID       string   `json:"id"`
+	Request  string   `json:"request"`
+	Status   string   `json:"status"`
+	Message  string   `json:"message"`
+	Version  int      `json:"version"`
+	Blockers []string `json:"blockers"`
+	Preview  *struct {
 		Description []string `json:"description"`
 		Channels    []string `json:"channels"`
 		Audience    audience `json:"audience"`
@@ -230,8 +238,13 @@ type api struct {
 // newAPI uses a real HTTP server, because it cancels a request's context once it is answered.
 func newAPI(t *testing.T, model app.LLM) api {
 	t.Helper()
+	return newAPIWithClock(t, model, time.Now)
+}
+
+func newAPIWithClock(t *testing.T, model app.LLM, now func() time.Time) api {
+	t.Helper()
 	pool := postgrestest.New(t)
-	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, time.Now)
+	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, now)
 	server := httptest.NewServer(httpapi.NewHandler(campaigns, pool.Ping))
 	t.Cleanup(func() {
 		server.Close()
