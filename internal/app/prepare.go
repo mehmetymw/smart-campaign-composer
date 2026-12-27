@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +30,7 @@ func NewCampaigns(store Store, llm LLM, now func() time.Time) *Campaigns {
 
 // Create saves a campaign and prepares its audience and content in the background.
 func (c *Campaigns) Create(ctx context.Context, request string) (Campaign, error) {
-	// PostgreSQL text cannot hold NUL characters.
-	request = strings.TrimSpace(strings.ReplaceAll(request, "\x00", ""))
+	request = cleanText(request)
 	if request == "" {
 		return Campaign{}, ErrRequestEmpty
 	}
@@ -47,6 +45,11 @@ func (c *Campaigns) Create(ctx context.Context, request string) (Campaign, error
 	background := context.WithoutCancel(ctx)
 	c.background.Go(func() { c.prepare(background, campaign.ID, request) })
 	return campaign, nil
+}
+
+// cleanText prepares text of the marketer for saving. PostgreSQL text cannot hold NUL characters.
+func cleanText(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, "\x00", ""))
 }
 
 // Wait blocks until the running preparations are finished.
@@ -153,16 +156,14 @@ func checkFulfillable(rule domain.Rule) error {
 	return nil
 }
 
-// checkChannels requires exactly one message per selected channel.
+// checkChannels requires exactly one message per selected channel. Whether the texts are valid is
+// checked in the draft, where the marketer can correct them.
 func checkChannels(content domain.Content, channels []domain.Channel) error {
 	if len(content.Messages) != len(channels) {
 		return fmt.Errorf("got %d messages for %d channels", len(content.Messages), len(channels))
 	}
 	for _, channel := range channels {
-		written := slices.ContainsFunc(content.Messages, func(m domain.Message) bool {
-			return m.Channel == channel && strings.TrimSpace(m.Body) != ""
-		})
-		if !written {
+		if _, ok := content.Message(channel); !ok {
 			return fmt.Errorf("no message for channel %s", channel)
 		}
 	}

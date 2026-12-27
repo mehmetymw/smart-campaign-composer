@@ -14,12 +14,14 @@ func approveCampaign(campaigns *app.Campaigns) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Version int `json:"version"`
+			// AcceptedWarnings holds the ids of the warnings the marketer has accepted.
+			AcceptedWarnings []string `json:"accepted_warnings"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, messageUnreadableRequest)
 			return
 		}
-		campaign, err := campaigns.Approve(r.Context(), r.PathValue("id"), body.Version)
+		campaign, err := campaigns.Approve(r.Context(), r.PathValue("id"), body.Version, body.AcceptedWarnings)
 		var blocked *app.BlockedError
 		switch {
 		case errors.Is(err, app.ErrNotFound):
@@ -30,8 +32,10 @@ func approveCampaign(campaigns *app.Campaigns) http.HandlerFunc {
 			writeError(w, http.StatusConflict, messageNotDraft)
 		case errors.Is(err, app.ErrAudienceChanged):
 			writeError(w, http.StatusConflict, messageAudienceChanged)
+		case errors.Is(err, app.ErrWarningNotAccepted):
+			writeError(w, http.StatusConflict, messageWarningNotAccepted)
 		case errors.As(err, &blocked):
-			writeError(w, http.StatusConflict, blockerMessages[blocked.Blockers[0]])
+			writeError(w, http.StatusConflict, describeBlocker(blocked.Blockers[0]))
 		case err != nil:
 			writeInternalError(w, "approve campaign", err)
 		default:

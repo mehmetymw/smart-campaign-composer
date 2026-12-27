@@ -23,6 +23,7 @@ type campaignResponse struct {
 	Unsupported []unsupportedResponse `json:"unsupported"`
 	Version     int                   `json:"version"`
 	Blockers    []string              `json:"blockers"`
+	Warnings    []warningResponse     `json:"warnings"`
 	Preview     *previewResponse      `json:"preview"`
 	Content     *contentResponse      `json:"content"`
 }
@@ -30,6 +31,12 @@ type campaignResponse struct {
 // unsupportedResponse quotes the request and says why that part cannot be fulfilled.
 type unsupportedResponse struct {
 	Text    string `json:"text"`
+	Message string `json:"message"`
+}
+
+// warningResponse has to be accepted by its id to approve this version.
+type warningResponse struct {
+	ID      string `json:"id"`
 	Message string `json:"message"`
 }
 
@@ -54,6 +61,8 @@ type messageResponse struct {
 	Channel string `json:"channel"`
 	Subject string `json:"subject,omitempty"`
 	Body    string `json:"body"`
+	// MaxLength is the limit in characters for the body of an SMS and the subject of an e-mail.
+	MaxLength int `json:"max_length"`
 }
 
 type summaryResponse struct {
@@ -131,7 +140,7 @@ func toResponse(c app.Campaign) campaignResponse {
 	response := campaignResponse{
 		ID: c.ID, CreatedAt: c.CreatedAt, Request: c.Request, LLM: c.LLM,
 		Status: c.Status, Message: reasonMessages[c.Reason], Version: c.Version,
-		Unsupported: []unsupportedResponse{}, Blockers: []string{},
+		Unsupported: []unsupportedResponse{}, Blockers: []string{}, Warnings: []warningResponse{},
 	}
 	for _, u := range c.Unsupported {
 		response.Unsupported = append(response.Unsupported, unsupportedResponse{
@@ -139,11 +148,15 @@ func toResponse(c app.Campaign) campaignResponse {
 		})
 	}
 	for _, blocker := range c.Blockers() {
-		response.Blockers = append(response.Blockers, blockerMessages[blocker])
+		response.Blockers = append(response.Blockers, describeBlocker(blocker))
+	}
+	for _, warning := range c.Warnings() {
+		response.Warnings = append(response.Warnings, warningResponse{warning.ID(), describeWarning(warning)})
 	}
 	if p := c.Preview; p != nil {
 		response.Preview = &previewResponse{
 			Description: describeRule(p.Rule),
+			Channels:    []string{},
 			Audience:    audienceResponse(p.Audience),
 		}
 		for _, channel := range p.Channels {
@@ -154,7 +167,7 @@ func toResponse(c app.Campaign) campaignResponse {
 		response.Content = &contentResponse{Salutation: c.Content.Salutation}
 		for _, m := range c.Content.Messages {
 			response.Content.Messages = append(response.Content.Messages, messageResponse{
-				Channel: string(m.Channel), Subject: m.Subject, Body: m.Body,
+				Channel: string(m.Channel), Subject: m.Subject, Body: m.Body, MaxLength: m.Channel.MaxLength(),
 			})
 		}
 	}

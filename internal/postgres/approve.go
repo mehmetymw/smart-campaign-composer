@@ -55,7 +55,7 @@ func (s *Store) Approve(ctx context.Context, id string, version int, now time.Ti
 			return err
 		}
 		if audience == campaign.Preview.Audience {
-			return &app.BlockedError{Blockers: []app.Blocker{app.BlockerNoRecipients}}
+			return &app.BlockedError{Blockers: []app.Blocker{{Reason: app.BlockerNoRecipients}}}
 		}
 		audienceChanged = true
 		campaign.Preview.Audience = audience

@@ -9,20 +9,28 @@ import (
 )
 
 var (
-	// ErrStaleVersion means the approved version is not the one on record any more.
+	// ErrStaleVersion means the approved or edited version is not the one on record any more.
 	ErrStaleVersion = errors.New("campaign version is stale")
 	ErrNotDraft     = errors.New("campaign is not a draft")
 	// ErrAudienceChanged means the counts differ from the preview. The new ones are saved.
-	ErrAudienceChanged = errors.New("audience counts changed")
+	ErrAudienceChanged    = errors.New("audience counts changed")
+	ErrWarningNotAccepted = errors.New("a warning is not accepted")
 )
 
 // Blocker is a reason why a draft cannot be approved.
-type Blocker string
+type Blocker struct {
+	Reason BlockerReason
+	// Problem is set for BlockerContent.
+	Problem domain.Problem
+}
+
+type BlockerReason string
 
 const (
-	BlockerNoChannel      Blocker = "no_channel"
-	BlockerMissingContent Blocker = "missing_content"
-	BlockerNoRecipients   Blocker = "no_recipients"
+	BlockerNoChannel      BlockerReason = "no_channel"
+	BlockerMissingContent BlockerReason = "missing_content"
+	BlockerContent        BlockerReason = "content"
+	BlockerNoRecipients   BlockerReason = "no_recipients"
 )
 
 // BlockedError rejects an approval.
@@ -38,34 +46,55 @@ func (c Campaign) Blockers() []Blocker {
 		return nil
 	}
 	blockers := c.contentBlockers()
-	if c.Preview != nil && c.Preview.Audience.Total == 0 && !slices.Contains(blockers, BlockerNoChannel) {
-		blockers = append(blockers, BlockerNoRecipients)
+	if c.Preview != nil && len(c.Preview.Channels) > 0 && c.Preview.Audience.Total == 0 {
+		blockers = append(blockers, Blocker{Reason: BlockerNoRecipients})
 	}
 	return blockers
 }
 
+// contentBlockers looks at the selected channels only.
 func (c Campaign) contentBlockers() []Blocker {
 	if c.Preview == nil || len(c.Preview.Channels) == 0 {
-		return []Blocker{BlockerNoChannel}
+		return []Blocker{{Reason: BlockerNoChannel}}
 	}
+	if c.Content == nil {
+		return []Blocker{{Reason: BlockerMissingContent}}
+	}
+	var blockers []Blocker
 	for _, channel := range c.Preview.Channels {
-		written := c.Content != nil && slices.ContainsFunc(c.Content.Messages, func(m domain.Message) bool {
-			return m.Channel == channel
-		})
-		if !written {
-			return []Blocker{BlockerMissingContent}
+		if _, ok := c.Content.Message(channel); !ok {
+			blockers = append(blockers, Blocker{Reason: BlockerMissingContent})
+			break
 		}
 	}
-	return nil
+	for _, problem := range c.Content.Problems(c.Request, c.Preview.Channels) {
+		blockers = append(blockers, Blocker{Reason: BlockerContent, Problem: problem})
+	}
+	return blockers
 }
 
-// Approve starts the campaign if the given version is still what the marketer would see.
-// Approving the same version again returns the running campaign.
-func (c *Campaigns) Approve(ctx context.Context, id string, version int) (Campaign, error) {
+// Warnings lists what the marketer has to accept to approve the draft. It is empty for other
+// campaigns.
+func (c Campaign) Warnings() []domain.Warning {
+	if c.Status != Draft || c.Preview == nil || c.Content == nil {
+		return nil
+	}
+	return c.Content.Warnings(c.Request, c.Preview.Channels)
+}
+
+// Approve starts the campaign if the given version is still what the marketer would see and
+// accepted has the ID of every warning. Approving the same version again returns the running
+// campaign.
+func (c *Campaigns) Approve(ctx context.Context, id string, version int, accepted []string) (Campaign, error) {
 	return c.store.Approve(ctx, id, version, c.now(), func(campaign Campaign) error {
 		// Whether anyone is left is only known after the store has counted again.
 		if blockers := campaign.contentBlockers(); len(blockers) > 0 {
 			return &BlockedError{blockers}
+		}
+		for _, warning := range campaign.Warnings() {
+			if !slices.Contains(accepted, warning.ID()) {
+				return ErrWarningNotAccepted
+			}
 		}
 		return nil
 	})

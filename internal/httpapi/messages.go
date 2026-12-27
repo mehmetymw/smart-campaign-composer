@@ -12,15 +12,16 @@ import (
 // This file holds every text the API shows to the marketer.
 
 const (
-	messageUnreadableRequest = "İstek okunamadı."
-	messageInternalError     = "Beklenmeyen bir hata oluştu."
-	messageCampaignNotFound  = "Kampanya bulunamadı."
-	messageUserNotFound      = "Kullanıcı bulunamadı."
-	messageUnknownChannel    = "Kanal sms veya email olmalı."
-	messageRequestEmpty      = "Kampanya isteği boş olamaz."
-	messageStaleVersion      = "Kampanya siz bakarken değişti. Güncel halini kontrol edip yeniden onaylayın."
-	messageNotDraft          = "Yalnızca taslak kampanyalar onaylanabilir."
-	messageAudienceChanged   = "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın."
+	messageUnreadableRequest  = "İstek okunamadı."
+	messageInternalError      = "Beklenmeyen bir hata oluştu."
+	messageCampaignNotFound   = "Kampanya bulunamadı."
+	messageUserNotFound       = "Kullanıcı bulunamadı."
+	messageUnknownChannel     = "Kanal sms veya email olmalı."
+	messageRequestEmpty       = "Kampanya isteği boş olamaz."
+	messageStaleVersion       = "Kampanya siz bakarken değişti. Güncel halini kontrol edip yeniden onaylayın."
+	messageNotDraft           = "Yalnızca taslak kampanyalar onaylanabilir."
+	messageWarningNotAccepted = "Kabul edilmemiş bir uyarı var. Uyarıları okuyup yeniden onaylayın."
+	messageAudienceChanged    = "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın."
 )
 
 var messageRequestTooLong = fmt.Sprintf("Kampanya isteği en fazla %d karakter olabilir.", app.MaxRequestLength)
@@ -50,10 +51,78 @@ var unsupportedMessages = map[domain.UnsupportedReason]string{
 }
 
 // blockerMessages say why a draft cannot be approved.
-var blockerMessages = map[app.Blocker]string{
+var blockerMessages = map[app.BlockerReason]string{
 	app.BlockerNoChannel:      "Hiç kanal seçili değil.",
 	app.BlockerMissingContent: "Seçili bir kanalın içeriği yok.",
 	app.BlockerNoRecipients:   "Bu kampanyadan mesaj alacak kimse yok.",
+}
+
+func describeBlocker(b app.Blocker) string {
+	if b.Reason == app.BlockerContent {
+		return describeProblem(b.Problem)
+	}
+	return blockerMessages[b.Reason]
+}
+
+var channelLabels = map[domain.Channel]string{domain.SMS: "SMS", domain.Email: "E-posta"}
+
+// channelTexts name the messages of the channels.
+var channelTexts = map[domain.Channel]string{domain.SMS: "SMS metni", domain.Email: "E-posta metni"}
+
+func describeProblem(p domain.Problem) string {
+	switch p.Kind {
+	case domain.ProblemEmptySalutation:
+		return "Hitap boş olamaz."
+	case domain.ProblemSalutationVariable:
+		return "Hitap değişken, { veya } içeremez."
+	case domain.ProblemEmptySubject:
+		return "E-posta konusu boş olamaz."
+	case domain.ProblemEmptyBody:
+		return channelTexts[p.Channel] + " boş olamaz."
+	case domain.ProblemUnknownVariable:
+		return fmt.Sprintf("%s: { ve } yalnızca %s içinde kullanılabilir.",
+			channelLabels[p.Channel], strings.Join(domain.Variables(), ", "))
+	case domain.ProblemTooLong:
+		text := channelTexts[p.Channel]
+		if p.Channel == domain.Email {
+			text = "E-posta konusu"
+		}
+		return fmt.Sprintf("%s %d karakter kısaltılmalı. Sınır %d karakterdir ve ad yerine hitapla sayılır.",
+			text, p.Excess, p.Channel.MaxLength())
+	case domain.ProblemWrongPercentage:
+		return fmt.Sprintf("%s: LLM istektekinden farklı bir oran yazdı (%s). Metni düzenleyin.",
+			channelLabels[p.Channel], describeMismatch(p.Percentages))
+	default:
+		panic("describe: unknown problem " + string(p.Kind))
+	}
+}
+
+func describeWarning(w domain.Warning) string {
+	switch w.Kind {
+	case domain.WarningNoPercentage:
+		return "İstekte yüzdeyle yazılmış bir oran bulunamadı. Kampanyada indirim varsa mesajlarda doğru yazıldığını kontrol edin."
+	case domain.WarningChangedPercentage:
+		return fmt.Sprintf("%s: Mesajdaki oran istektekinden farklı (%s).",
+			channelLabels[w.Channel], describeMismatch(w.Percentages))
+	default:
+		panic("describe: unknown warning " + string(w.Kind))
+	}
+}
+
+func describeMismatch(m domain.PercentageMismatch) string {
+	return "istekte " + formatPercentages(m.Requested) + ", mesajda " + formatPercentages(m.Written)
+}
+
+// formatPercentages writes them the Turkish way: %12,5 ve %30.
+func formatPercentages(percentages []domain.Percentage) string {
+	if len(percentages) == 0 {
+		return "oran yok"
+	}
+	texts := make([]string, 0, len(percentages))
+	for _, p := range percentages {
+		texts = append(texts, "%"+strings.Replace(string(p), ".", ",", 1))
+	}
+	return strings.Join(texts, " ve ")
 }
 
 // describeRule explains a valid rule in Turkish, one line per criterion.
