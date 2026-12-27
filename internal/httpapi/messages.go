@@ -20,6 +20,9 @@ const (
 	messageRequestEmpty       = "Kampanya isteği boş olamaz."
 	messageStaleVersion       = "Kampanya siz bakarken değişti. Güncel halini kontrol edip yeniden onaylayın."
 	messageNotDraft           = "Yalnızca taslak kampanyalar onaylanabilir."
+	messageStaleEdit          = "Kampanya siz bakarken değişti, değişikliğiniz kaydedilmedi. Güncel halini açıp yeniden deneyin."
+	messageNotEditable        = "Yalnızca taslak kampanyalar düzenlenebilir."
+	messageChannelNotWritten  = "Bu kanalın içeriği yok. Kanalı eklemek için isteği yeniden yazın."
 	messageWarningNotAccepted = "Kabul edilmemiş bir uyarı var. Uyarıları okuyup yeniden onaylayın."
 	messageAudienceChanged    = "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın."
 )

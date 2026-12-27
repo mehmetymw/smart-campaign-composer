@@ -102,6 +102,10 @@ type Store interface {
 	// Approve writes the messages and starts the campaign, all or nothing. It calls check while
 	// the campaign is locked. With ErrAudienceChanged it also returns the updated campaign.
 	Approve(ctx context.Context, id string, version int, now time.Time, check func(Campaign) error) (Campaign, error)
+	// EditDraft saves what edit returns: the version, the salutation, the messages and the
+	// selected channels. It calls edit while the campaign is locked and returns the saved campaign.
+	// Other channels also mean new audience counts.
+	EditDraft(ctx context.Context, id string, version int, now time.Time, edit func(Campaign) (Campaign, error)) (Campaign, error)
 	Stats(ctx context.Context, id string) (Stats, error)
 	// EndPreparation marks the campaign as stopped or failed. The rule is nil unless it is what
 	// stopped the campaign.
