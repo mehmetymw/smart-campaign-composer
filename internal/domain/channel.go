@@ -19,3 +19,11 @@ func Channels() []Channel {
 func (c Channel) Valid() bool {
 	return slices.Contains(Channels(), c)
 }
+
+// MaxLength is the limit in characters for the body of an SMS and the subject of an e-mail.
+func (c Channel) MaxLength() int {
+	if c == SMS {
+		return 160
+	}
+	return 80
+}

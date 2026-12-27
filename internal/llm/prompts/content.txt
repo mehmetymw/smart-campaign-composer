@@ -15,7 +15,7 @@ Write everything, including the salutation, in the language of the request. Use 
 
 # Personalization
 
-- {{first_name}} is the only variable. It is replaced with the recipient's first name. Write it exactly like this, and use no other placeholder.
+- {{first_name}} is the only variable. It is replaced with the recipient's first name. Write it exactly like this, and use no other placeholder or curly brace.
 - The salutation is a short, polite form of address, such as "Dear customer" in English. It replaces {{first_name}} for recipients without a usable name, so every sentence has to read well with a name and with the salutation. It cannot be empty and cannot contain a variable.
 - Use {{first_name}} at most once in each message.
 

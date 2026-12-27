@@ -87,7 +87,7 @@ func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Ca
 	if salutation != nil {
 		// SMS comes first, as in domain.Channels.
 		rows, err := db.Query(ctx, `
-			SELECT channel, subject, body FROM campaign_contents
+			SELECT channel, subject, body, edited FROM campaign_contents
 			WHERE campaign_id = $1 ORDER BY channel DESC`, key)
 		if err != nil {
 			return app.Campaign{}, err
@@ -112,7 +112,7 @@ func (s *Store) Campaigns(ctx context.Context) ([]app.CampaignSummary, error) {
 
 func (s *Store) SavePreview(ctx context.Context, id string, rule domain.Rule, now time.Time) error {
 	channels := rule.SelectedChannels()
-	audience, err := s.countAudience(ctx, rule, channels, now)
+	audience, err := countAudience(ctx, s.pool, rule, channels, now)
 	if err != nil {
 		return fmt.Errorf("count audience: %w", err)
 	}
@@ -124,7 +124,7 @@ func (s *Store) SavePreview(ctx context.Context, id string, rule domain.Rule, no
 	return expectOneRow(tag.RowsAffected(), err)
 }
 
-func (s *Store) countAudience(ctx context.Context, rule domain.Rule, channels []domain.Channel, now time.Time) (app.Audience, error) {
+func countAudience(ctx context.Context, db querier, rule domain.Rule, channels []domain.Channel, now time.Time) (app.Audience, error) {
 	q := &query{}
 	segment, err := segmentCondition(q, rule, now)
 	if err != nil {
@@ -132,7 +132,7 @@ func (s *Store) countAudience(ctx context.Context, rule domain.Rule, channels []
 	}
 	sms, email := reachable(q, channels)
 	var a app.Audience
-	err = s.pool.QueryRow(ctx, `
+	err = db.QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE `+sms+` OR `+email+`),
 		       count(*) FILTER (WHERE `+sms+`),
 		       count(*) FILTER (WHERE `+email+`)
