@@ -66,7 +66,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Testler:** provider'daki varış zamanları, saniye ve tarih biçimli `Retry-After`, bozuk ve çok uzun değerler, provider yavaş yanıt verirken de kanal başına saniyede 90 isteğe ulaşılması
 - **Risk:** 50 ms'lik pay Windows'taki Docker'da dar gelebilir. Parça küçük bir ölçümle başlar.
 
-### [ ] 6. Kuralın tamamı
+### [x] 6. Kuralın tamamı
 
 - **Yazılacak:** Harcama, kayıt tarihi, "hariç", süre birimleri, kanal çıkarma, durma nedenleri, kitle ve kanalla ilgili mock örnekleri (mimari 3, 13)
 - **Karşıladığı:** KIT-2–7, 10; KAN-1; K-006, 009, 010, 021, 022, 033
@@ -100,6 +100,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 ### [ ] 10. Dashboard ve metrics
 
 - **Yazılacak:** Saniyelik yenileme, nedenler, kanalın kalan bekleme süresi, `/metrics`, kişisel veri içermeyen loglar (mimari 10, 12)
+- **Arayüz düzenlemesi:** Listede tarih ve kişi sayısı, renkli durum etiketleri, SMS ve e-posta önizlemesi, ilerleme çubuğu, mobil görünüm. UI kütüphanesi eklenmez. Başlamadan önce taslak kullanıcıya gösterilir.
 - **Karşıladığı:** TKP-3, 4; K-045
 - **Bitti:** Değişiklik en geç 2 saniyede ekranda görünür, iki worker ayrı ayrı izlenir.
 - **Testler:** sayıların doğruluğu, istenen metriklerin varlığı, loglarda kişisel veri olmaması
