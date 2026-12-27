@@ -89,7 +89,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Risk:** `web` sunucusu metni biriktirirse akış görünmez. Önce sahte metinle denenir.
 - **Sorulacak:** Kural geçerliyken içerik çağrısı başarısız olursa "Yeniden dene" de kuralı korusun mu?
 
-### [ ] 9. Gerçek LLM
+### [x] 9. Gerçek LLM
 
 - **Yazılacak:** Anthropic istemcisi, iki çağrının prompt'ları, `.env.example` (mimari 6)
 - **Karşıladığı:** LLM-1, 3, 4, 5; ICR-11; K-015, 016, 023, 031, 042
