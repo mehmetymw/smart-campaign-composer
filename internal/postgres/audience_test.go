@@ -1,6 +1,8 @@
 package postgres_test
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,6 +32,11 @@ func TestWhoIsInTheAudience(t *testing.T) {
 		boughtIn90       = `{"type": "purchase", "op": "did", "last": {"value": 90, "unit": "day"}}`
 		notBoughtIn30    = `{"type": "purchase", "op": "did_not", "last": {"value": 30, "unit": "day"}}`
 		neverBought      = `{"type": "purchase", "op": "did_not"}`
+		notIstanbul      = `{"type": "city", "op": "not_in", "values": ["İstanbul"]}`
+		notIzmirAnkara   = `{"type": "city", "op": "not_in", "values": ["İzmir", "Ankara"]}`
+		cartIn2Weeks     = `{"type": "cart_add", "op": "did", "last": {"value": 2, "unit": "week"}}`
+		cartIn3Months    = `{"type": "cart_add", "op": "did", "last": {"value": 3, "unit": "month"}}`
+		cartIn2Years     = `{"type": "cart_add", "op": "did", "last": {"value": 2, "unit": "year"}}`
 
 		example = inIstanbul + "," + cartIn30 + "," + notBoughtIn30
 	)
@@ -51,6 +58,14 @@ func TestWhoIsInTheAudience(t *testing.T) {
 		{"city in the list", "Ankara", nil, nil, inIstanbulAnkara, true},
 		{"city not in the list", "İzmir", nil, nil, inIstanbulAnkara, false},
 		{"unknown city (KIT-11)", nil, nil, nil, inIstanbulAnkara, false},
+		{"excluded city", "İstanbul", nil, nil, notIstanbul, false},
+		{"another city is excluded", "İzmir", nil, nil, notIstanbul, true},
+		{"unknown city may be the excluded one (KIT-11)", nil, nil, nil, notIstanbul, false},
+		{"second of the excluded cities", "Ankara", nil, nil, notIzmirAnkara, false},
+		{"two exclusions: in the first", "İstanbul", nil, nil, notIstanbul + "," + notIzmirAnkara, false},
+		{"two exclusions: in neither", "Bursa", nil, nil, notIstanbul + "," + notIzmirAnkara, true},
+		{"targeted and not excluded", "Ankara", nil, nil, inIstanbulAnkara + "," + notIstanbul, true},
+		{"targeted and excluded", "İstanbul", nil, nil, inIstanbulAnkara + "," + notIstanbul, false},
 
 		{"cart just inside 30 days (KIT-5)", "İzmir", ago{30*day - time.Second}, nil, cartIn30, true},
 		{"cart exactly 30 days ago counts", "İzmir", ago{30 * day}, nil, cartIn30, true},
@@ -62,6 +77,13 @@ func TestWhoIsInTheAudience(t *testing.T) {
 		{"no order: just inside 30 days", "İzmir", nil, ago{30*day - time.Second}, notBoughtIn30, false},
 		{"no order: exactly 30 days ago counts", "İzmir", nil, ago{30 * day}, notBoughtIn30, false},
 		{"no order: just outside 30 days", "İzmir", nil, ago{30*day + time.Second}, notBoughtIn30, true},
+
+		{"a week is 7 days: inside", "İzmir", ago{14 * day}, nil, cartIn2Weeks, true},
+		{"a week is 7 days: outside", "İzmir", ago{14*day + time.Second}, nil, cartIn2Weeks, false},
+		{"a month is 30 days: inside", "İzmir", ago{90 * day}, nil, cartIn3Months, true},
+		{"a month is 30 days: outside", "İzmir", ago{90*day + time.Second}, nil, cartIn3Months, false},
+		{"a year is 365 days: inside", "İzmir", ago{730 * day}, nil, cartIn2Years, true},
+		{"a year is 365 days: outside", "İzmir", ago{730*day + time.Second}, nil, cartIn2Years, false},
 
 		{"no period covers all time: did", "İzmir", ago{3000 * day}, nil, cartEver, true},
 		{"no period covers all time: did not", "İzmir", nil, ago{3000 * day}, neverBought, false},
@@ -79,35 +101,106 @@ func TestWhoIsInTheAudience(t *testing.T) {
 	pool := postgrestest.New(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			mustExec(t, pool, `TRUNCATE users, cart_events, orders, messages`)
-			if err := insertUser(t, pool, pgx.NamedArgs{"city": c.city}); err != nil {
-				t.Fatal(err)
-			}
-			for _, before := range c.carts {
-				mustExec(t, pool, `INSERT INTO cart_events (user_id, occurred_at) SELECT id, $1 FROM users`,
-					calculatedAt.Add(-before))
-			}
+			who := person{city: c.city, carts: c.carts}
 			for _, before := range c.orders {
-				mustExec(t, pool, `INSERT INTO orders (user_id, amount_kurus, occurred_at) SELECT id, 10000, $1 FROM users`,
-					calculatedAt.Add(-before))
+				who.orders = append(who.orders, order{before, 10000})
 			}
-			// Another user's activity must not count. Without any consent this user is never selected.
-			mustExec(t, pool, `
-				WITH other AS (
-					INSERT INTO users (phone, email, city, signed_up_at, sms_consent, email_consent)
-					VALUES ('+905550000009', 'other@example.com', 'İstanbul', $1, false, false) RETURNING id
-				), cart AS (
-					INSERT INTO cart_events (user_id, occurred_at) SELECT id, $1 FROM other
-				)
-				INSERT INTO orders (user_id, amount_kurus, occurred_at) SELECT id, 10000, $1 FROM other`,
-				calculatedAt.Add(-day))
-
-			got := audience(t, pool, `{"audience": "filtered", "criteria": [`+c.criteria+`], "channels": null, "unsupported": []}`)
-			if selected := got.Total == 1; selected != c.wantSelected {
-				t.Errorf("selected: got %v, want %v", selected, c.wantSelected)
+			if got := selected(t, pool, who, c.criteria); got != c.wantSelected {
+				t.Errorf("selected: got %v, want %v", got, c.wantSelected)
 			}
 		})
 	}
+}
+
+func TestSignup(t *testing.T) {
+	const (
+		joined    = `{"type": "signup", "op": "did", "last": {"value": 2, "unit": "week"}}`
+		notJoined = `{"type": "signup", "op": "did_not", "last": {"value": 2, "unit": "week"}}`
+	)
+	pool := postgrestest.New(t)
+	for _, c := range []struct {
+		name     string
+		signedUp time.Duration
+		recent   bool
+	}{
+		{"just now", 0, true},
+		{"exactly 14 days ago counts", 14 * day, true},
+		{"just outside 14 days", 14*day + time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			who := person{signedUp: c.signedUp}
+			if got := selected(t, pool, who, joined); got != c.recent {
+				t.Errorf("signed up in 2 weeks: got %v, want %v", got, c.recent)
+			}
+			if got := selected(t, pool, who, notJoined); got == c.recent {
+				t.Errorf("did not sign up in 2 weeks: got %v, want %v", got, !c.recent)
+			}
+		})
+	}
+}
+
+// Each case lists the comparisons with the amount that select the user.
+func TestTotalSpend(t *testing.T) {
+	const (
+		last30 = `, "last": {"value": 30, "unit": "day"}`
+
+		more, equal, less = "gt gte", "gte lte", "lt lte"
+	)
+	cases := []struct {
+		name   string
+		orders []order
+		amount string // in TL
+		period string
+		want   string
+	}{
+		{"one kuruş more", []order{{day, 100001}}, `1000`, ``, more},
+		{"exactly the amount", []order{{day, 100000}}, `1000`, ``, equal},
+		{"one kuruş less", []order{{day, 99999}}, `1000`, ``, less},
+		{"one kuruş more than an amount with kuruş", []order{{day, 125051}}, `1250.5`, ``, more},
+		{"exactly an amount with kuruş", []order{{day, 125050}}, `1250.5`, ``, equal},
+		{"one kuruş less than an amount with kuruş", []order{{day, 125049}}, `1250.5`, ``, less},
+		{"orders are added up", []order{{day, 40010}, {day, 40010}, {900 * day, 19980}}, `1000`, ``, equal},
+
+		{"order exactly 30 days ago counts", []order{{day, 90000}, {30 * day, 10000}}, `1000`, last30, equal},
+		{"order just outside 30 days", []order{{day, 90000}, {30*day + time.Second, 90000}}, `1000`, last30, less},
+		{"only old orders", []order{{60 * day, 500000}}, `1000`, last30, less},
+
+		{"no order is 0 TL, not unknown (KIT-11)", nil, `0.01`, ``, less},
+		{"no order in the period", nil, `1000`, last30, less},
+	}
+	pool := postgrestest.New(t)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			for _, op := range []string{"gt", "gte", "lt", "lte"} {
+				if selected(t, pool, person{orders: c.orders}, spend(op, c.amount, c.period)) {
+					got = append(got, op)
+				}
+			}
+			if got := strings.Join(got, " "); got != c.want {
+				t.Errorf("selected by %q, want %q", got, c.want)
+			}
+		})
+	}
+
+	t.Run("compared with 0", func(t *testing.T) {
+		buyer, other := person{orders: []order{{day, 1}}}, person{}
+		if !selected(t, pool, buyer, spend("gt", `0`, ``)) || selected(t, pool, other, spend("gt", `0`, ``)) {
+			t.Error("more than 0 must select exactly those who bought something")
+		}
+		if selected(t, pool, buyer, spend("lte", `0`, ``)) || !selected(t, pool, other, spend("lte", `0`, ``)) {
+			t.Error("at most 0 must select exactly those who bought nothing")
+		}
+	})
+	t.Run("two spends with their own periods (KIT-3)", func(t *testing.T) {
+		criteria := spend("gte", `1000`, ``) + "," + spend("lt", `500`, last30)
+		if !selected(t, pool, person{orders: []order{{day, 10000}, {60 * day, 100000}}}, criteria) {
+			t.Error("spent a lot, but little of it recently: not selected")
+		}
+		if selected(t, pool, person{orders: []order{{day, 100000}}}, criteria) {
+			t.Error("spent a lot recently: selected")
+		}
+	})
 }
 
 // KIT-9.
@@ -121,29 +214,81 @@ func TestAudienceCounts(t *testing.T) {
 			(1, 'İzmir', true, false), (2, 'İzmir', true, false),
 			(3, 'İzmir', false, true), (4, 'İzmir', false, true), (5, 'İzmir', false, true),
 			(6, 'İzmir', false, false),
-			(7, 'Ankara', true, true)
+			(7, 'Ankara', true, true),
+			(8, NULL, false, true)
 		) AS u (n, city, sms, email)`)
 
+	const (
+		izmir    = `"audience": "filtered", "criteria": [{"type": "city", "op": "in", "values": ["İzmir"]}]`
+		everyone = `"audience": "all", "criteria": []`
+	)
 	cases := []struct {
-		name, channels string
-		want           app.Audience
+		name, who, channels string
+		want                app.Audience
 	}{
-		{"both channels", `null`, app.Audience{Total: 6, SMS: 3, Email: 4}},
-		{"only SMS", `["sms"]`, app.Audience{Total: 3, SMS: 3, Email: 0}},
-		{"only e-mail", `["email"]`, app.Audience{Total: 4, SMS: 0, Email: 4}},
+		{"both channels", izmir, `null`, app.Audience{Total: 6, SMS: 3, Email: 4}},
+		{"only SMS", izmir, `["sms"]`, app.Audience{Total: 3, SMS: 3, Email: 0}},
+		{"only e-mail", izmir, `["email"]`, app.Audience{Total: 4, SMS: 0, Email: 4}},
+		{"everyone, even without a city (KIT-7)", everyone, `null`, app.Audience{Total: 8, SMS: 4, Email: 6}},
+		{"everyone, only SMS", everyone, `["sms"]`, app.Audience{Total: 4, SMS: 4, Email: 0}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := audience(t, pool, `{
-				"audience": "filtered",
-				"criteria": [{"type": "city", "op": "in", "values": ["İzmir"]}],
-				"channels": `+c.channels+`,
-				"unsupported": []
-			}`)
+			got := audience(t, pool, `{`+c.who+`, "channels": `+c.channels+`, "unsupported": []}`)
 			if got != c.want {
 				t.Errorf("got %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+// Approval selects the audience with the rule that was stored for the preview.
+func TestStoredRuleSelectsTheSamePeople(t *testing.T) {
+	pool := postgrestest.New(t)
+	store := postgres.NewStore(pool)
+	insertUsers(t, pool, 2)
+	mustExec(t, pool, `UPDATE users SET signed_up_at = $1`, calculatedAt.Add(-day))
+	mustExec(t, pool, `
+		INSERT INTO orders (user_id, amount_kurus, occurred_at)
+		SELECT id, CASE email WHEN '1@example.com' THEN 125050 ELSE 125049 END, $1 FROM users`,
+		calculatedAt.Add(-day))
+	rule := parse(t, `{
+		"audience": "filtered",
+		"criteria": [
+			{"type": "city", "op": "not_in", "values": ["İstanbul"]},
+			{"type": "signup", "op": "did", "last": {"value": 1, "unit": "week"}},
+			{"type": "purchase", "op": "did"},
+			{"type": "total_spend", "op": "gte", "amount": 1250.5, "last": {"value": 1, "unit": "year"}}
+		],
+		"channels": ["sms"],
+		"unsupported": []
+	}`)
+
+	campaign, err := store.CreateCampaign(t.Context(), "request", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePreview(t.Context(), campaign.ID, rule, calculatedAt); err != nil {
+		t.Fatal(err)
+	}
+	content := domain.Content{Salutation: "x", Messages: []domain.Message{{Channel: domain.SMS, Body: "x"}}}
+	if err := store.SaveContent(t.Context(), campaign.ID, content); err != nil {
+		t.Fatal(err)
+	}
+	if campaign, err = store.Campaign(t.Context(), campaign.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := campaign.Preview.Rule; !reflect.DeepEqual(got, rule) {
+		t.Errorf("stored rule: got %+v, want %+v", got, rule)
+	}
+	if _, err := store.Approve(t.Context(), campaign.ID, campaign.Version, calculatedAt, noCheck); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, pool, `SELECT count(*) FROM messages WHERE address = '+905550000001'`); got != 1 {
+		t.Errorf("got %d messages for the user who spent exactly the amount, want 1", got)
+	}
+	if got := count(t, pool, `SELECT count(*) FROM messages`); got != 1 {
+		t.Errorf("got %d messages, want 1", got)
 	}
 }
 
@@ -164,13 +309,65 @@ func TestHostileRequestIsStoredUnchanged(t *testing.T) {
 	}
 }
 
-// audience saves the preview of a rule and reads its counts back.
-func audience(t *testing.T, pool *pgxpool.Pool, ruleJSON string) app.Audience {
+// person is a user with every consent. Times are counted back from the calculation.
+type person struct {
+	city     any // nil is unknown
+	signedUp time.Duration
+	carts    []time.Duration
+	orders   []order
+}
+
+type order struct {
+	ago   time.Duration
+	kurus int
+}
+
+func spend(op, amount, period string) string {
+	return `{"type": "total_spend", "op": "` + op + `", "amount": ` + amount + period + `}`
+}
+
+// selected reports whether the criteria select the person, who replaces all earlier users.
+func selected(t *testing.T, pool *pgxpool.Pool, who person, criteria string) bool {
+	t.Helper()
+	mustExec(t, pool, `TRUNCATE users, cart_events, orders, messages`)
+	err := insertUser(t, pool, pgx.NamedArgs{"city": who.city, "signed_up_at": calculatedAt.Add(-who.signedUp)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range who.carts {
+		mustExec(t, pool, `INSERT INTO cart_events (user_id, occurred_at) SELECT id, $1 FROM users`,
+			calculatedAt.Add(-before))
+	}
+	for _, o := range who.orders {
+		mustExec(t, pool, `INSERT INTO orders (user_id, amount_kurus, occurred_at) SELECT id, $1, $2 FROM users`,
+			o.kurus, calculatedAt.Add(-o.ago))
+	}
+	// Another user's activity must not count. Without any consent this user is never selected.
+	mustExec(t, pool, `
+		WITH other AS (
+			INSERT INTO users (phone, email, city, signed_up_at, sms_consent, email_consent)
+			VALUES ('+905550000009', 'other@example.com', 'İstanbul', $1, false, false) RETURNING id
+		), cart AS (
+			INSERT INTO cart_events (user_id, occurred_at) SELECT id, $1 FROM other
+		)
+		INSERT INTO orders (user_id, amount_kurus, occurred_at) SELECT id, 10000, $1 FROM other`,
+		calculatedAt.Add(-day))
+	return audience(t, pool, `{"audience": "filtered", "criteria": [`+criteria+`], "channels": null, "unsupported": []}`).Total == 1
+}
+
+func parse(t *testing.T, ruleJSON string) domain.Rule {
 	t.Helper()
 	rule, err := domain.ParseRule([]byte(ruleJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return rule
+}
+
+// audience saves the preview of a rule and reads its counts back.
+func audience(t *testing.T, pool *pgxpool.Pool, ruleJSON string) app.Audience {
+	t.Helper()
+	rule := parse(t, ruleJSON)
 	var store app.Store = postgres.NewStore(pool)
 	campaign, err := store.CreateCampaign(t.Context(), "request", "test")
 	if err != nil {
