@@ -13,7 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/httpapi"
+	"smart-campaign-composer/internal/llm"
+	"smart-campaign-composer/internal/postgres"
 )
 
 const (
@@ -38,9 +41,10 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
+	campaigns := app.NewCampaigns(postgres.NewStore(pool), llm.Mock{}, time.Now)
 	server := &http.Server{
 		Addr:              listenAddr,
-		Handler:           httpapi.NewHandler(pool.Ping),
+		Handler:           httpapi.NewHandler(campaigns, pool.Ping),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	failed := make(chan error, 1)
@@ -57,5 +61,6 @@ func run(ctx context.Context) error {
 	if err := server.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	campaigns.Wait()
 	return nil
 }

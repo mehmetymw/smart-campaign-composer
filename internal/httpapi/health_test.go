@@ -43,7 +43,7 @@ func TestHealth(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			// synctest uses a fake clock: the durations are exact and nothing really waits.
 			synctest.Test(t, func(t *testing.T) {
-				handler := httpapi.NewHandler(c.ping)
+				handler := httpapi.NewHandler(nil, c.ping)
 				if got := get(handler, "/health/live"); got != http.StatusOK {
 					t.Errorf("live: got %d, want 200", got)
 				}
@@ -66,7 +66,7 @@ func TestNotReadyWhenNothingListensOnDatabasePort(t *testing.T) {
 	}
 	defer pool.Close()
 
-	if got := get(httpapi.NewHandler(pool.Ping), "/health/ready"); got != http.StatusServiceUnavailable {
+	if got := get(httpapi.NewHandler(nil, pool.Ping), "/health/ready"); got != http.StatusServiceUnavailable {
 		t.Errorf("got %d, want 503", got)
 	}
 }
