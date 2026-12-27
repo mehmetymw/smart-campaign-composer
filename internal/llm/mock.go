@@ -141,6 +141,33 @@ var mockExamples = []mockExample{
 		},
 	},
 	{
+		// There is no percentage to compare the messages with, so the draft has a warning (ICR-7).
+		request: "Son 6 ayda alışveriş yapmış İzmir'deki kullanıcılara yeni sezon ürünlerinin geldiğini duyur.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "city", "op": "in", "values": ["İzmir"]},
+				{"type": "purchase", "op": "did", "last": {"value": 6, "unit": "month"}}
+			],
+			"channels": null,
+			"unsupported": []
+		}`,
+		content: domain.Content{
+			Salutation: "Değerli müşterimiz",
+			Messages: []domain.Message{
+				{
+					Channel: domain.SMS,
+					Body:    "{{first_name}}, yeni sezon ürünleri geldi! Keşfetmeniz için sizi bekliyoruz.",
+				},
+				{
+					Channel: domain.Email,
+					Subject: "Yeni sezon ürünleri geldi",
+					Body:    "Merhaba {{first_name}},\n\nYeni sezon ürünleri geldi. Hepsini mağazamızda keşfedebilirsiniz.\n\nKeyifli alışverişler!",
+				},
+			},
+		},
+	},
+	{
 		request: "Ankara'da yaşayan 30 yaşından küçük kullanıcılara %20 indirim gönder.",
 		rule: `{
 			"audience": "filtered",
