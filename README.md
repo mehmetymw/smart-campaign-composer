@@ -9,7 +9,7 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 
 ## Kullanım
 
-> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, tek örnek istekle uçtan uca akış (taslak, onay, hız sınırıyla gönderim, yeniden deneme) ve izni geri çekme çalışıyor. Gerçek LLM, `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
+> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve sekiz örnek istekle uçtan uca akış (taslak, onay, hız sınırıyla gönderim, yeniden deneme) ve izni geri çekme çalışıyor. Gerçek LLM, `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 

@@ -19,16 +19,17 @@ Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirement
 
 | Paket | İşi | Import edebildiği iç paketler |
 |---|---|---|
-| `domain` | Kural doğrulama ve açıklama, içerik ve oran denetimi, kişiselleştirme, yeniden deneme kararı | Yok |
+| `domain` | Kural doğrulama, içerik ve oran denetimi, kişiselleştirme, yeniden deneme kararı | Yok |
 | `app` | Akışlar ve interface'ler: veritabanı, LLM, mesaj provider'ı | `domain` |
 | `postgres` | Migration, seed, sorgular, kuralın SQL'e çevrilmesi, kuyruktan iş alma | `app`, `domain` |
 | `llm` | Anthropic ve mock LLM | `app`, `domain` |
 | `provider` | Mesaj provider'ının HTTP istemcisi | `app`, `domain` |
-| `httpapi` | API uçları ve SSE | `app`, `domain` |
+| `httpapi` | API uçları ve SSE, pazarlamacıya gösterilen metinler (kural açıklaması, tutar yazımı, hata mesajları) | `app`, `domain` |
 | `mockprovider` | Mock provider sürecinin kodu | Yok |
 | `openfiles` | Süreci çok sayıda bağlantıya hazırlar. Yalnızca `worker` ve `mockprovider`'ın `main`'i kullanır (bölüm 9) | Yok |
 
-- `domain` saf fonksiyonlardan oluşur, saati bile parametreyle alır.
+- `domain` saf fonksiyonlardan oluşur, saati bile parametreyle alır. Ekranda ne yazacağını bilmez.
+- API'nin gösterdiği bütün Türkçe metinler `httpapi/messages.go` dosyasındadır.
 - Parçalar `main`'de birbirine bağlanır (K-030).
 - Veritabanı interface'inin fonksiyonları iş adımlarıdır: kampanyayı onayla, mesaj al, denemeyi başlat, sonucu yaz gibi.
 - Worker döngüsü mesajı alır ve `app`'teki "tek mesajı gönder" fonksiyonuna verir. Bu fonksiyon mesajın nereden geldiğini bilmez (K-001).
@@ -55,19 +56,21 @@ LLM'in ürettiği kural düz bir kriter listesidir (K-033):
 | `city` | `in`, `not_in` | 81 ilden bir veya birkaçı |
 | `cart_add`, `purchase` | `did`, `did_not` | İsteğe bağlı süre |
 | `signup` | `did`, `did_not` | Süre |
-| `total_spend` | `gt`, `gte`, `lt`, `lte` | TL tutarı, isteğe bağlı süre |
+| `total_spend` | `gt`, `gte`, `lt`, `lte` | `amount` alanında TL tutarı, isteğe bağlı süre |
 
-- **Alanlar:** Dördü de zorunludur. Eksik alan kuralı geçersiz yapar, çünkü LLM bir şeyi atlamış olabilir.
+- **Alanlar:** Dördü de zorunludur. Eksik alan kuralı geçersiz yapar, çünkü LLM bir şeyi atlamış olabilir. Bilinmeyen veya tekrarlanan alan da geçersizdir.
 - **Birleşme:** Kriterler "ve" ile birleşir, aynı tür birden fazla kez geçebilir. Tek istisna `city in`: birden fazlası geçersizdir, şehirler tek listede durur. Listede aynı şehir iki kez geçemez.
 - **Kitle:** `audience` üç değerden biridir:
   - `filtered`: En az bir kriter ister.
   - `all`: Açıkça herkes istenmiştir. Kriterle birlikte gelirse kural geçersizdir.
   - `unspecified`: İstekte kitle hiç yazmamıştır. Kriterle birlikte gelirse kural geçersizdir, tek başına gelirse akış durur.
-- **Kanal:** `channels: null`, istekte kanal yazmadığı anlamına gelir. Backend iki kanalı da seçer.
-- **Karşılanamayan istek:** `unsupported` listesinde istekten alınan parça ve neden kodu bulunur. Liste doluysa akış durur, Türkçe mesajı backend üretir. İstekteki tek kriter desteklenmiyorsa `criteria` boş kalır, bu durumda kural geçersiz sayılmaz.
+- **Kanal:** `channels: null`, istekte kanal yazmadığı anlamına gelir. Backend iki kanalı da seçer. Diğer üç alan `null` olamaz.
+- **Tutar:** 1 milyar TL'den küçük, en fazla iki ondalıklı bir JSON sayısıdır. `100.000` geçersizdir, çünkü yüz bin kastedilmiş olabilir. Backend kuruşa çevirir. `gte 0` herkesi, `lt 0` hiç kimseyi seçeceği için geçersizdir.
+- **Karşılanamayan istek:** `unsupported` listesinde istekten alınan parça (`text`) ve neden kodu (`reason`) bulunur. Liste doluysa akış durur, Türkçe mesajı backend üretir. İstekteki tek kriter desteklenmiyorsa `criteria` boş kalır, bu durumda kural geçersiz sayılmaz.
+- **Neden kodları:** `criterion` (bilinmeyen kriter), `vague` (ölçüsüz ifade), `period` (takvim tarihi veya günden kısa birim), `place` (ilçe, bölge, yurt dışı), `currency` (TL dışında para birimi), `either` ("veya" ile bağlanan kriterler), `channel` (SMS ve e-posta dışında kanal).
 - **Durma ve hata farkı:** `unsupported` ve `unspecified` kampanyayı `stopped` yapar, çünkü sorun istektedir. Geçersiz kural LLM'in hatasıdır, önce düzeltme istenir (bölüm 6).
 - **Süre:** Birimler gün, hafta (7 gün), ay (30 gün) ve yıldır (365 gün). Güne backend çevirir. Tam sürenin başladığı an da dahildir. Süre en az 1, en fazla 36.500 gündür (yaklaşık 100 yıl), dışındaki değer kuralı geçersiz yapar.
-- **Açıklama:** Her kriterin süresini yazar, süre yoksa "tüm zamanlar" der. Harcamada `lt` ve `lte` için, o sürede hiç alışveriş yapmayanların da dahil olduğunu yazar.
+- **Açıklama:** `httpapi` üretir. Her kriterin süresini yazar, süre yoksa "tüm zamanlar" der. Hafta, ay ve yılın yanına kaç gün ettiğini ekler. Harcamada `lt` ve `lte` için, o sürede hiç alışveriş yapmayanların da dahil olduğunu yazar.
 
 **SQL:** Her kriter türünün `postgres` paketinde sabit bir SQL parçası vardır, değerler yalnızca parametre olarak girer. Önizleme sayıları ve onaydaki kitle aynı sorgu üreticisinden çıkar. Bir hesaplamadaki bütün kriterler aynı "şimdi" değerini kullanır.
 
@@ -231,7 +234,7 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içinde HTML veya `{{first_name}}` geçen ad, boş şehir, provider'ın geçersiz saydığı birkaç numara (`+90000` ile başlayanlar), 20 gün önce sipariş verip 5 gün önce sepete ekleyen kişi (K-046).
 
-**Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", desteklenmeyen kriter, ölçüsüz ifade, İngilizce istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
+**Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", İngilizce istek, desteklenmeyen kriter, ölçüsüz ifade, kitlesi yazılmamış istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
 
 **Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz: isteklerin %0,2'si 429'u tetikler ve kanal 2 saniye hep 429 döner. `Retry-After` bazen saniye, bazen tarih biçimindedir. 5xx yanıtı 500, 502 veya 503 olur, 502 belirsiz sonucu dener. Değerler ortam değişkeniyle değişir (`MOCK_MIN_DELAY`, `MOCK_MAX_DELAY`, `MOCK_ERROR_RATE`, `MOCK_DROP_RATE`, `MOCK_THROTTLE_RATE`, `MOCK_THROTTLE_TIME`). Veritabanını ve tablolarını kendisi oluşturur. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
 
