@@ -66,6 +66,8 @@ Mock provider isteklerin bir kısmında bilerek hata verir. Oranları değiştir
 | `MOCK_THROTTLE_RATE` | `0.002` | Kanalı 429'a geçiren isteklerin oranı |
 | `MOCK_THROTTLE_TIME` | `2s` | Kanalın 429 döndüğü süre |
 
+Mock provider ara sıra 429 döndüğü için büyük kampanyada gönderim birkaç saniye durup kendiliğinden devam eder. "Tüm kullanıcılar" örneği (8.000 mesaj) yaklaşık 1,5 dakika sürer.
+
 Gönderim sırasında worker'ı çökertmek için:
 
 ```
