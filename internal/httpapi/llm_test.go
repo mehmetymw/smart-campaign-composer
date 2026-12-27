@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -35,7 +36,7 @@ const (
 // LLM-1, LLM-2, LLM-4.
 func TestRealLLMPreparesDraft(t *testing.T) {
 	const request = "25% off for people in Istanbul who added to their cart in the last 2 weeks."
-	api := newAPI(t, realLLM(t, answer("end_turn", istanbulRule), answer("end_turn", taggedContent)))
+	api := newAPI(t, realLLM(t, answer("end_turn", istanbulRule), streamed("end_turn", taggedContent)))
 	api.insertIstanbulUsersWithCart(t)
 
 	var config struct {
@@ -97,9 +98,8 @@ func TestRealLLMFailureIsShown(t *testing.T) {
 		{"rule: invalid", answer("end_turn", strings.Replace(istanbulRule, "İstanbul", "Berlin", 1)), nil,
 			app.ReasonInvalidRule, "kitle kuralı"},
 		{"content: server error", rule, unavailable, app.ReasonLLMError, "yeniden deneyin"},
-		{"content: refused", rule, answer("refusal", ""), app.ReasonLLMRefused, "reddetti"},
-		{"content: cut off", rule, answer("max_tokens", taggedContent), app.ReasonLLMError, "yeniden deneyin"},
-		{"content: unreadable", rule, answer("end_turn", "Sure!\n"+taggedContent), app.ReasonInvalidContent, "içerik"},
+		{"content: refused", rule, streamed("refusal", ""), app.ReasonLLMRefused, "reddetti"},
+		{"content: cut off", rule, streamed("max_tokens", taggedContent), app.ReasonLLMError, "yeniden deneyin"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,12 +129,14 @@ func TestRealLLMFailureIsShown(t *testing.T) {
 	}
 }
 
-// realLLM is the real client with a fake server. Only the rule call has an output format.
+// realLLM is the real client with a fake server. Only the rule call has an output format, and only
+// the content call is streamed.
 func realLLM(t *testing.T, rule, content http.HandlerFunc) app.LLM {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			OutputConfig struct{ Format any } `json:"output_config"`
+			Stream       bool
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -142,10 +144,10 @@ func realLLM(t *testing.T, rule, content http.HandlerFunc) app.LLM {
 		switch {
 		case body.OutputConfig.Format != nil:
 			rule(w, r)
-		case content != nil:
+		case content != nil && body.Stream:
 			content(w, r)
 		default:
-			t.Error("the content was asked for without a rule")
+			t.Error("the content was asked for without a rule or not as a stream")
 			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
@@ -163,6 +165,31 @@ func answer(stopReason, text string) http.HandlerFunc {
 			"stop_reason": stopReason,
 			"usage":       map[string]int{"input_tokens": 1, "output_tokens": 1},
 		})
+	}
+}
+
+// streamed is the same answer as server-sent events. A line of the text is one piece.
+func streamed(stopReason, text string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		send := func(kind string, fields map[string]any) {
+			fields["type"] = kind
+			data, _ := json.Marshal(fields)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, data)
+		}
+		send("message_start", map[string]any{"message": map[string]any{
+			"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test",
+			"content": []any{}, "usage": map[string]int{"input_tokens": 1, "output_tokens": 1},
+		}})
+		send("content_block_start", map[string]any{"index": 0, "content_block": map[string]string{"type": "text", "text": ""}})
+		for line := range strings.Lines(text) {
+			send("content_block_delta", map[string]any{"index": 0, "delta": map[string]string{"type": "text_delta", "text": line}})
+		}
+		send("content_block_stop", map[string]any{"index": 0})
+		send("message_delta", map[string]any{
+			"delta": map[string]string{"stop_reason": stopReason}, "usage": map[string]int{"output_tokens": 1},
+		})
+		send("message_stop", map[string]any{})
 	}
 }
 

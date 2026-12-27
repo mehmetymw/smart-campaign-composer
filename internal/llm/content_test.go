@@ -2,9 +2,12 @@ package llm_test
 
 import (
 	"errors"
+	"net/http"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -51,10 +54,10 @@ func TestContentIsRead(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			api := newFakeAPI(t, message("end_turn", text(c.answer)))
-			got, err := api.client("").GenerateContent(t.Context(), "request", c.channels)
+			got, answer, err := api.client("").GenerateContent(t.Context(), "request", c.channels, nil, ignore)
 			want := domain.Content{Salutation: "Dear customer", Messages: c.want}
-			if err != nil || !reflect.DeepEqual(got, want) {
-				t.Errorf("got %+v and error %v, want %+v", got, err, want)
+			if err != nil || !reflect.DeepEqual(got, want) || answer != c.answer {
+				t.Errorf("got %+v from %q and error %v, want %+v from %q", got, answer, err, want, c.answer)
 			}
 		})
 	}
@@ -67,7 +70,6 @@ func TestUnreadableContent(t *testing.T) {
 		channels []domain.Channel
 		answer   string
 	}{
-		{"blank", both, " \n"},
 		{"no tags", both, "Hello"},
 		{"no salutation", both, smsTag + subjectTag + bodyTag},
 		{"no SMS", both, salutationTag + subjectTag + bodyTag},
@@ -90,12 +92,65 @@ func TestUnreadableContent(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			api := newFakeAPI(t, message("end_turn", text(c.answer)))
-			got, err := api.client("").GenerateContent(t.Context(), "request", c.channels)
-			if !errors.Is(err, app.ErrContentFormat) {
-				t.Errorf("got %+v and error %v, want ErrContentFormat", got, err)
+			got, answer, err := api.client("").GenerateContent(t.Context(), "request", c.channels, nil, ignore)
+			if !errors.Is(err, app.ErrContentFormat) || answer != c.answer { // the correction needs the answer
+				t.Errorf("got %+v from %q and error %v, want ErrContentFormat for %q", got, answer, err, c.answer)
 			}
 		})
 	}
+}
+
+// ICR-9, K-042: the text can be shown long before the answer ends, and without the tags.
+func TestContentIsShownWhileItIsWritten(t *testing.T) {
+	const answer = salutationTag + "<sms>5 < 10 </b> <3</sms>\n" + subjectTag + "<email_body>Hi\n\n<there></email_body>"
+	want := domain.Content{Salutation: "Dear customer", Messages: []domain.Message{
+		{Channel: domain.SMS, Body: "5 < 10 </b> <3"},
+		{Channel: domain.Email, Subject: "News", Body: "Hi\n\n<there>"},
+	}}
+	// The fake API stops in the middle of the salutation until that has been shown.
+	seen, once := make(chan struct{}), sync.Once{}
+	api := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		events := messageEvents("end_turn", text(answer))
+		sendEvents(w, events[:20]...)
+		select {
+		case <-seen:
+		case <-time.After(10 * time.Second):
+			t.Error("the beginning is not shown while the answer is being written")
+		}
+		sendEvents(w, events[20:]...)
+	})
+	var shown []domain.Content
+	_, _, err := api.client("").GenerateContent(t.Context(), "request", both, nil, func(c domain.Content) {
+		if c.Salutation != "" {
+			once.Do(func() { close(seen) })
+		}
+		shown = append(shown, c)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range shown {
+		// Every text is a beginning of the final one, so no part of a tag is in it.
+		if !strings.HasPrefix(want.Salutation, c.Salutation) || len(c.Messages) != 2 ||
+			!strings.HasPrefix(want.Messages[0].Body, c.Messages[0].Body) ||
+			!strings.HasPrefix(want.Messages[1].Subject, c.Messages[1].Subject) ||
+			!strings.HasPrefix(want.Messages[1].Body, c.Messages[1].Body) {
+			t.Fatalf("shown %+v, which is not a beginning of %+v", c, want)
+		}
+	}
+	if last := shown[len(shown)-1]; !reflect.DeepEqual(last, want) {
+		t.Errorf("shown at the end %+v, want %+v", last, want)
+	}
+}
+
+// K-042: the tags of an answer that will turn out to be unreadable are not shown either.
+func TestTagsOfUnreadableContentAreNotShown(t *testing.T) {
+	api := newFakeAPI(t, message("end_turn", text(salutationTag+"<sms>Hello\n"+subjectTag+bodyTag)))
+	_, _, _ = api.client("").GenerateContent(t.Context(), "request", both, nil, func(c domain.Content) {
+		if strings.Contains(c.Messages[0].Body, "<email_subject>") && !t.Failed() {
+			t.Errorf("shown as the SMS: %q", c.Messages[0].Body)
+		}
+	})
 }
 
 // The prompt asks for exactly the tags that are accepted.
@@ -103,7 +158,7 @@ func TestPromptDescribesTheContentFormat(t *testing.T) {
 	for _, channels := range [][]domain.Channel{onlySMS, onlyEmail, both} {
 		api := newFakeAPI(t, message("end_turn", text("")))
 		// The answer is unreadable, only the prompt matters here.
-		_, _ = api.client("").GenerateContent(t.Context(), "request", channels)
+		_, _, _ = api.client("").GenerateContent(t.Context(), "request", channels, nil, ignore)
 		var tags []string
 		for _, block := range api.received()[0].decode(t).System {
 			for line := range strings.Lines(block.Text) {
@@ -114,7 +169,7 @@ func TestPromptDescribesTheContentFormat(t *testing.T) {
 		}
 		answer := strings.Join(tags, "")
 		api = newFakeAPI(t, message("end_turn", text(answer)))
-		if _, err := api.client("").GenerateContent(t.Context(), "request", channels); err != nil {
+		if _, _, err := api.client("").GenerateContent(t.Context(), "request", channels, nil, ignore); err != nil {
 			t.Errorf("%v: the format in the prompt is not accepted: %v\n%s", channels, err, answer)
 		}
 	}

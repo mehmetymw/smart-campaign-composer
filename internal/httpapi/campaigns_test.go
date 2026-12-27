@@ -86,7 +86,9 @@ func TestMockExamples(t *testing.T) {
 			(9, 'newInIstanbul', 'İstanbul', 10),
 			(10, 'newNoCity',    NULL,       10),
 			(11, 'refuses',      'Ankara',   10),
-			(12, 'spent600',     'İzmir',    500)
+			(12, 'spent600',     'İzmir',    500),
+			(13, 'before80days', 'Ankara',   500),
+			(14, 'before100',    'Ankara',   500)
 		) AS u (id, name, city, joined)`)
 	api.exec(t, `INSERT INTO cart_events (user_id, occurred_at)
 		SELECT id, now() - interval '5 days' FROM users WHERE first_name IN ('cart', 'bought')`)
@@ -100,6 +102,8 @@ func TestMockExamples(t *testing.T) {
 			('spentLongAgo', 499, 300), ('spentLongAgo', 5000, 400),
 			('spent500', 500, 300),
 			('spent600', 600, 170),
+			('before80days', 600, 80),
+			('before100', 600, 100),
 			('newBought', 10, 5)
 		) AS o (name, tl, days) JOIN users u ON u.first_name = o.name`)
 
@@ -119,6 +123,7 @@ func TestMockExamples(t *testing.T) {
 			channels: []string{"sms", "email"}, people: []string{
 				"cart", "bought", "spent1000", "spent999", "spentLongAgo", "spent500",
 				"new", "newBought", "newInIstanbul", "newNoCity", "spent600",
+				"before80days", "before100",
 			}},
 		"İstanbul hariç, son 2 haftada kayıt olmuş ve hiç alışveriş yapmamış kullanıcılara %20 hoş geldin indirimi gönder.": {
 			channels: []string{"sms", "email"}, people: []string{"new"}},
@@ -127,6 +132,8 @@ func TestMockExamples(t *testing.T) {
 		"Son 6 ayda alışveriş yapmış İzmir'deki kullanıcılara yeni sezon ürünlerinin geldiğini duyur.": {
 			channels: []string{"sms", "email"}, people: []string{"spent600"},
 			warns: true},
+		"Son 90 günde alışveriş yapmamış Ankara'daki kullanıcılara %15 indirimi sıcak bir dille duyur.": {
+			channels: []string{"sms", "email"}, people: []string{"new", "before100"}},
 		"Ankara'da yaşayan 30 yaşından küçük kullanıcılara %20 indirim gönder.": {
 			reason:      app.ReasonUnsupported,
 			unsupported: []domain.Unsupported{{Text: "30 yaşından küçük", Reason: domain.UnsupportedCriterion}}},
@@ -359,6 +366,9 @@ func TestUnknownCampaignIsNotFound(t *testing.T) {
 		if status := api.edit(t, id, change{"version": 1, "salutation": "Merhaba"}, nil); status != http.StatusNotFound {
 			t.Errorf("edit %s: got %d, want 404", id, status)
 		}
+		if status := api.prepareAgain(t, id, 1, nil); status != http.StatusNotFound {
+			t.Errorf("prepare %s: got %d, want 404", id, status)
+		}
 	}
 }
 
@@ -419,13 +429,15 @@ func TestConfig(t *testing.T) {
 
 // campaign is the JSON the page reads (web/src/api.ts).
 type campaign struct {
-	ID       string   `json:"id"`
-	Request  string   `json:"request"`
-	Status   string   `json:"status"`
-	Message  string   `json:"message"`
-	Version  int      `json:"version"`
-	Blockers []string `json:"blockers"`
-	Warnings []struct {
+	ID      string `json:"id"`
+	Request string `json:"request"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	Version int    `json:"version"`
+	// CanPrepare offers to regenerate or retry.
+	CanPrepare bool     `json:"can_prepare"`
+	Blockers   []string `json:"blockers"`
+	Warnings   []struct {
 		ID      string `json:"id"`
 		Message string `json:"message"`
 	} `json:"warnings"`
@@ -479,6 +491,7 @@ func newAPIWithClock(t *testing.T, model app.LLM, now func() time.Time) api {
 	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, now)
 	server := httptest.NewServer(httpapi.NewHandler(campaigns, pool.Ping))
 	t.Cleanup(func() {
+		campaigns.Stop() // a failed test can leave a preparation behind
 		server.Close()
 		campaigns.Wait()
 	})
@@ -558,7 +571,7 @@ func (a api) insertIstanbulUsersWithCart(t *testing.T) {
 	}
 }
 
-// fakeLLM stands for a real LLM: it has no examples.
+// fakeLLM stands for a real LLM: it has no examples. It answers a correction like the first call.
 type fakeLLM struct {
 	rule       string
 	ruleErr    error
@@ -571,13 +584,13 @@ type fakeLLM struct {
 func (fakeLLM) Name() string       { return "fake" }
 func (fakeLLM) Examples() []string { return nil }
 
-func (f fakeLLM) GenerateRule(context.Context, string) ([]byte, error) {
+func (f fakeLLM) GenerateRule(context.Context, string, *app.Correction) ([]byte, error) {
 	return []byte(f.rule), f.ruleErr
 }
 
-func (f fakeLLM) GenerateContent(context.Context, string, []domain.Channel) (domain.Content, error) {
+func (f fakeLLM) GenerateContent(context.Context, string, []domain.Channel, *app.Correction, func(domain.Content)) (domain.Content, string, error) {
 	if f.contentAsked != nil {
 		*f.contentAsked = true
 	}
-	return domain.Content{Salutation: "Değerli müşterimiz", Messages: f.messages}, f.contentErr
+	return domain.Content{Salutation: "Değerli müşterimiz", Messages: f.messages}, "", f.contentErr
 }

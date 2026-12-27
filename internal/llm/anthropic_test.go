@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -34,19 +35,20 @@ const validRule = `{"audience": "all", "criteria": [], "channels": null, "unsupp
 type llmCall struct {
 	name, answer string
 	want         any
-	run          func(context.Context, *llm.Anthropic, string) (any, error)
+	run          func(context.Context, *llm.Anthropic, string, *app.Correction) (any, error)
 }
 
 var llmCalls = []llmCall{
-	{"rule", validRule, validRule, func(ctx context.Context, a *llm.Anthropic, request string) (any, error) {
-		raw, err := a.GenerateRule(ctx, request)
+	{"rule", validRule, validRule, func(ctx context.Context, a *llm.Anthropic, request string, c *app.Correction) (any, error) {
+		raw, err := a.GenerateRule(ctx, request, c)
 		return string(raw), err
 	}},
 	{"content", "<salutation>Dear customer</salutation>\n<sms>Hello</sms>", domain.Content{
 		Salutation: "Dear customer",
 		Messages:   []domain.Message{{Channel: domain.SMS, Body: "Hello"}},
-	}, func(ctx context.Context, a *llm.Anthropic, request string) (any, error) {
-		return a.GenerateContent(ctx, request, []domain.Channel{domain.SMS})
+	}, func(ctx context.Context, a *llm.Anthropic, request string, c *app.Correction) (any, error) {
+		content, _, err := a.GenerateContent(ctx, request, []domain.Channel{domain.SMS}, c, ignore)
+		return content, err
 	}},
 }
 
@@ -55,7 +57,8 @@ func TestNewSelectsTheLLM(t *testing.T) {
 	// Only the arguments decide.
 	t.Setenv("ANTHROPIC_API_KEY", "key-from-environment")
 	for _, key := range []string{"", " \n"} {
-		if got := llm.New(key, "some-model"); got != (llm.Mock{}) {
+		got := llm.New(key, "some-model")
+		if _, mock := got.(llm.Mock); !mock {
 			t.Errorf("key %q: got %T, want the mock", key, got)
 		}
 	}
@@ -76,7 +79,7 @@ func TestRequest(t *testing.T) {
 		for given, wantModel := range map[string]string{"": defaultModel, "claude-test": "claude-test"} {
 			t.Run(call.name+" with model "+wantModel, func(t *testing.T) {
 				api := newFakeAPI(t, message("end_turn", text(call.answer)))
-				if _, err := call.run(t.Context(), api.client(given), request); err != nil {
+				if _, err := call.run(t.Context(), api.client(given), request, nil); err != nil {
 					t.Fatal(err)
 				}
 				requests := api.received()
@@ -144,7 +147,7 @@ func TestEnvironmentIsIgnored(t *testing.T) {
 		return recorder.Result(), nil
 	})
 	client := llm.NewAnthropic("test-key", "", option.WithHTTPClient(&http.Client{Transport: transport}))
-	if _, err := client.GenerateRule(t.Context(), "request"); err != nil {
+	if _, err := client.GenerateRule(t.Context(), "request", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := sent.URL.String(); got != "https://api.anthropic.com/v1/messages" {
@@ -162,7 +165,7 @@ func TestEnvironmentIsIgnored(t *testing.T) {
 // schema permits by name is known to the domain.
 func TestRuleSchemaMatchesTheDomain(t *testing.T) {
 	api := newFakeAPI(t, message("end_turn", text(validRule)))
-	if _, err := api.client("").GenerateRule(t.Context(), "request"); err != nil {
+	if _, err := api.client("").GenerateRule(t.Context(), "request", nil); err != nil {
 		t.Fatal(err)
 	}
 	var root map[string]any
@@ -267,6 +270,10 @@ func TestAnswers(t *testing.T) {
 		{"only thinking", func(string) []http.HandlerFunc {
 			return []http.HandlerFunc{message("end_turn", thinking)}
 		}, failure, 1},
+		// The API takes no blank text back, so a correction is not possible.
+		{"blank text", func(string) []http.HandlerFunc {
+			return []http.HandlerFunc{message("end_turn", text(" \n"))}
+		}, failure, 1},
 		{"no blocks", func(string) []http.HandlerFunc {
 			return []http.HandlerFunc{message("end_turn")}
 		}, failure, 1},
@@ -316,7 +323,7 @@ func TestAnswers(t *testing.T) {
 			t.Run(c.name+"/"+call.name, func(t *testing.T) {
 				t.Parallel() // dropped connections are retried after a second
 				api := newFakeAPI(t, c.answers(call.answer)...)
-				got, err := call.run(t.Context(), api.client(""), "request")
+				got, err := call.run(t.Context(), api.client(""), "request", nil)
 				switch {
 				case c.want == nil && (err != nil || !reflect.DeepEqual(got, call.want)):
 					t.Errorf("got %+v and error %v, want %+v", got, err, call.want)
@@ -324,6 +331,8 @@ func TestAnswers(t *testing.T) {
 					t.Errorf("got %+v, want an error", got)
 				case errors.Is(err, app.ErrLLMRefused) != (c.want == app.ErrLLMRefused):
 					t.Errorf("got error %v, want refused: %v", err, c.want == app.ErrLLMRefused)
+				case errors.Is(err, app.ErrContentFormat):
+					t.Errorf("got error %v, which asks for a correction", err)
 				}
 				requests := api.received()
 				if len(requests) != c.requests {
@@ -335,6 +344,115 @@ func TestAnswers(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Architecture section 6: an answer that does not arrive completely is not used, and it is no
+// reason for a correction. Only the content is streamed.
+func TestBrokenStream(t *testing.T) {
+	complete := messageEvents("end_turn", text(salutationTag+smsTag))
+	half, withoutStopReason := complete[:len(complete)/2], complete[:len(complete)-2]
+	overloaded := map[string]any{"type": "error", "error": map[string]any{"type": "overloaded_error", "message": "Overloaded"}}
+	cases := []struct {
+		name   string
+		events []map[string]any
+		drop   bool
+	}{
+		{"connection breaks off", half, true},
+		{"connection breaks off after the text", withoutStopReason, true},
+		{"stream ends early", half, false},
+		{"stream ends without a stop reason", withoutStopReason, false},
+		{"error event", append(slices.Clone(half), overloaded), false},
+		{"error event after the text", append(slices.Clone(withoutStopReason), overloaded), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			api := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+				sendEvents(w, c.events...)
+				if c.drop {
+					panic(http.ErrAbortHandler)
+				}
+			})
+			got, _, err := api.client("").GenerateContent(t.Context(), "request", onlySMS, nil, ignore)
+			if err == nil || errors.Is(err, app.ErrLLMRefused) || errors.Is(err, app.ErrContentFormat) {
+				t.Errorf("got %+v and error %v, want an error that is no refusal and no invalid format", got, err)
+			}
+			if got := len(api.received()); got != 1 {
+				t.Errorf("got %d requests, want 1", got)
+			}
+		})
+	}
+}
+
+// LLM-5, K-031: the conversation goes on with the previous answer and what is wrong with it.
+func TestCorrectionRequest(t *testing.T) {
+	const previous = "<sms>\"Hi\" ş</sms>\n"
+	for _, call := range llmCalls {
+		t.Run(call.name, func(t *testing.T) {
+			api := newFakeAPI(t, message("end_turn", text(call.answer)))
+			for _, correction := range []*app.Correction{nil, {Answer: previous, Err: errors.New("mistake 4711")}} {
+				if _, err := call.run(t.Context(), api.client(""), "request", correction); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, second := api.received()[0].decode(t), api.received()[1].decode(t)
+			if len(second.Messages) != 3 {
+				t.Fatalf("got messages %+v, want the request, the answer and the correction", second.Messages)
+			}
+			if !reflect.DeepEqual(second.Messages[0], first.Messages[0]) {
+				t.Errorf("got the request %+v, want %+v", second.Messages[0], first.Messages[0])
+			}
+			if got := second.Messages[1]; got.Role != "assistant" || len(got.Content) != 1 || got.Content[0].Text != previous {
+				t.Errorf("got the previous answer %+v, want %q unchanged", got, previous)
+			}
+			if got := second.Messages[2]; got.Role != "user" || len(got.Content) != 1 || !strings.Contains(got.Content[0].Text, "mistake 4711") {
+				t.Errorf("got the correction %+v, want the error in it", got)
+			}
+			first.Messages, second.Messages = nil, nil
+			if !reflect.DeepEqual(second, first) {
+				t.Errorf("the rest of the request changed from %+v to %+v", first, second)
+			}
+		})
+	}
+}
+
+// K-031: every problem is explained, with the numbers that are needed to solve it.
+func TestCorrectionExplainsEveryProblem(t *testing.T) {
+	percentages := domain.PercentageMismatch{Requested: []domain.Percentage{"12.5", "40"}, Written: []domain.Percentage{"50"}}
+	cases := []struct {
+		problem domain.Problem
+		numbers []string
+	}{
+		{domain.Problem{Kind: domain.ProblemEmptySalutation}, nil},
+		{domain.Problem{Kind: domain.ProblemSalutationVariable}, nil},
+		{domain.Problem{Kind: domain.ProblemEmptySubject, Channel: domain.Email}, nil},
+		{domain.Problem{Kind: domain.ProblemEmptyBody, Channel: domain.SMS}, nil},
+		{domain.Problem{Kind: domain.ProblemEmptyBody, Channel: domain.Email}, nil},
+		{domain.Problem{Kind: domain.ProblemUnknownVariable, Channel: domain.SMS}, nil},
+		{domain.Problem{Kind: domain.ProblemUnknownVariable, Channel: domain.Email}, nil},
+		{domain.Problem{Kind: domain.ProblemTooLong, Channel: domain.SMS, Excess: 23}, []string{"23", "160"}},
+		{domain.Problem{Kind: domain.ProblemTooLong, Channel: domain.Email, Excess: 23}, []string{"23", "80"}},
+		{domain.Problem{Kind: domain.ProblemWrongPercentage, Channel: domain.SMS, Percentages: percentages}, []string{"12.5%", "40%", "50%"}},
+		{domain.Problem{Kind: domain.ProblemWrongPercentage, Channel: domain.Email, Percentages: percentages}, []string{"12.5%", "40%", "50%"}},
+	}
+	api := newFakeAPI(t, message("end_turn", text(salutationTag+smsTag)))
+	explained := map[string]domain.Problem{}
+	for i, c := range cases {
+		correction := &app.Correction{Answer: "previous", Problems: []domain.Problem{c.problem}}
+		if _, _, err := api.client("").GenerateContent(t.Context(), "request", onlySMS, correction, ignore); err != nil {
+			t.Fatal(err)
+		}
+		messages := api.received()[i].decode(t).Messages
+		explanation := messages[len(messages)-1].Content[0].Text
+		if other, repeated := explained[explanation]; repeated {
+			t.Errorf("%+v is explained like %+v: %s", c.problem, other, explanation)
+		}
+		explained[explanation] = c.problem
+		for _, number := range c.numbers {
+			if !strings.Contains(explanation, number) {
+				t.Errorf("%+v: %q is missing in: %s", c.problem, number, explanation)
+			}
 		}
 	}
 }
@@ -353,7 +471,7 @@ func TestCancelStopsTheCall(t *testing.T) {
 					t.Error("the connection is still open 5 seconds after the cancellation")
 				}
 			})
-			if _, err := call.run(ctx, api.client(""), "request"); !errors.Is(err, context.Canceled) {
+			if _, err := call.run(ctx, api.client(""), "request", nil); !errors.Is(err, context.Canceled) {
 				t.Errorf("got error %v, want context.Canceled", err)
 			}
 			if got := len(api.received()); got != 1 {
@@ -384,7 +502,7 @@ func TestLogs(t *testing.T) {
 			t.Run(c.name+"/"+call.name, func(t *testing.T) {
 				logs := captureLogs(t)
 				api := newFakeAPI(t, c.answer(call.answer))
-				_, err := call.run(t.Context(), api.client("claude-test"), "Discount for "+marker)
+				_, err := call.run(t.Context(), api.client("claude-test"), "Discount for "+marker, nil)
 				if err != nil {
 					slog.Error("call failed", "error", err)
 				}
@@ -432,6 +550,7 @@ func newFakeAPI(t *testing.T, answers ...http.HandlerFunc) *fakeAPI {
 		answer := answers[min(len(api.requests), len(answers)-1)]
 		api.requests = append(api.requests, sentRequest{r.Method + " " + r.URL.Path, r.Header, body})
 		api.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		answer(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -483,7 +602,9 @@ func (s sentRequest) decode(t *testing.T) requestBody {
 
 func text(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
 
-// message is a successful HTTP answer.
+func ignore(domain.Content) {}
+
+// message is a successful HTTP answer. It is streamed if the request asks for that.
 func message(stopReason string, blocks ...map[string]any) http.HandlerFunc {
 	body := map[string]any{
 		"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test",
@@ -493,9 +614,59 @@ func message(stopReason string, blocks ...map[string]any) http.HandlerFunc {
 	if stopReason == "refusal" {
 		body["stop_details"] = map[string]any{"type": "refusal", "category": "cyber", "explanation": "No."}
 	}
-	return func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ Stream bool }
+		if err := json.NewDecoder(r.Body).Decode(&request); err == nil && request.Stream {
+			sendEvents(w, messageEvents(stopReason, blocks...)...)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(body)
+	}
+}
+
+// messageEvents are the server-sent events for the same answer as message, with one event per
+// character of a text. The last two hold the stop reason and the end.
+func messageEvents(stopReason string, blocks ...map[string]any) []map[string]any {
+	events := []map[string]any{{"type": "message_start", "message": map[string]any{
+		"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-test",
+		"content": []any{}, "stop_reason": nil, "stop_sequence": nil,
+		"usage": map[string]int{"input_tokens": 1234, "output_tokens": 1},
+	}}}
+	for i, block := range blocks {
+		delta := func(delta map[string]any) {
+			events = append(events, map[string]any{"type": "content_block_delta", "index": i, "delta": delta})
+		}
+		start := map[string]any{"type": block["type"], block["type"].(string): ""}
+		if block["type"] == "thinking" {
+			start["signature"] = ""
+		}
+		events = append(events, map[string]any{"type": "content_block_start", "index": i, "content_block": start})
+		if block["type"] == "thinking" {
+			delta(map[string]any{"type": "thinking_delta", "thinking": block["thinking"]})
+			delta(map[string]any{"type": "signature_delta", "signature": block["signature"]})
+		} else {
+			for _, character := range block["text"].(string) {
+				delta(map[string]any{"type": "text_delta", "text": string(character)})
+			}
+		}
+		events = append(events, map[string]any{"type": "content_block_stop", "index": i})
+	}
+	end := map[string]any{"stop_reason": stopReason, "stop_sequence": nil}
+	if stopReason == "refusal" {
+		end["stop_details"] = map[string]any{"type": "refusal", "category": "cyber", "explanation": "No."}
+	}
+	return append(events,
+		map[string]any{"type": "message_delta", "delta": end, "usage": map[string]int{"output_tokens": 567}},
+		map[string]any{"type": "message_stop"})
+}
+
+func sendEvents(w http.ResponseWriter, events ...map[string]any) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	for _, event := range events {
+		data, _ := json.Marshal(event)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
+		http.NewResponseController(w).Flush()
 	}
 }
 

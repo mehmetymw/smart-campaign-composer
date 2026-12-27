@@ -264,15 +264,15 @@ func TestStoredRuleSelectsTheSamePeople(t *testing.T) {
 		"unsupported": []
 	}`)
 
-	campaign, err := store.CreateCampaign(t.Context(), "request", "test")
+	campaign, err := store.CreateCampaign(t.Context(), "request", "test", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SavePreview(t.Context(), campaign.ID, rule, calculatedAt); err != nil {
+	if err := store.SavePreview(t.Context(), preparation(campaign), rule, calculatedAt); err != nil {
 		t.Fatal(err)
 	}
 	content := domain.Content{Salutation: "x", Messages: []domain.Message{{Channel: domain.SMS, Body: "x"}}}
-	if err := store.SaveContent(t.Context(), campaign.ID, content); err != nil {
+	if err := store.SaveContent(t.Context(), preparation(campaign), content); err != nil {
 		t.Fatal(err)
 	}
 	if campaign, err = store.Campaign(t.Context(), campaign.ID); err != nil {
@@ -296,7 +296,7 @@ func TestStoredRuleSelectsTheSamePeople(t *testing.T) {
 func TestHostileRequestIsStoredUnchanged(t *testing.T) {
 	const request = `'); DROP TABLE users; -- $1 "x" \ <script>alert(1)</script> {{first_name}} ığüşöç 🎉`
 	store := postgres.NewStore(postgrestest.New(t))
-	created, err := store.CreateCampaign(t.Context(), request, "test")
+	created, err := store.CreateCampaign(t.Context(), request, "test", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,11 +369,11 @@ func audience(t *testing.T, pool *pgxpool.Pool, ruleJSON string) app.Audience {
 	t.Helper()
 	rule := parse(t, ruleJSON)
 	var store app.Store = postgres.NewStore(pool)
-	campaign, err := store.CreateCampaign(t.Context(), "request", "test")
+	campaign, err := store.CreateCampaign(t.Context(), "request", "test", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SavePreview(t.Context(), campaign.ID, rule, calculatedAt); err != nil {
+	if err := store.SavePreview(t.Context(), preparation(campaign), rule, calculatedAt); err != nil {
 		t.Fatal(err)
 	}
 	campaign, err = store.Campaign(t.Context(), campaign.ID)

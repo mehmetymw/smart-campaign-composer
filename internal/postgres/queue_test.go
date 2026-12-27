@@ -842,14 +842,14 @@ func createDraft(t *testing.T, store *postgres.Store) app.Campaign {
 	if err != nil {
 		t.Fatal(err)
 	}
-	campaign, err := store.CreateCampaign(t.Context(), "request", "test")
+	campaign, err := store.CreateCampaign(t.Context(), "request", "test", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SavePreview(t.Context(), campaign.ID, rule, calculatedAt); err != nil {
+	if err := store.SavePreview(t.Context(), preparation(campaign), rule, calculatedAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveContent(t.Context(), campaign.ID, domain.Content{
+	if err := store.SaveContent(t.Context(), preparation(campaign), domain.Content{
 		Salutation: "Değerli müşterimiz",
 		Messages: []domain.Message{
 			{Channel: domain.SMS, Body: "Merhaba"},
