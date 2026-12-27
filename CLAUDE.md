@@ -5,6 +5,7 @@ Doğal dille yazılan kampanya isteğini kitleye ve SMS/e-posta içeriğine çev
 ## Nereye bakılır
 
 - [docs/requirements.md](docs/requirements.md): sistemin ne yapacağı. Bir davranıştan emin değilsen önce buraya bak.
+- [docs/architecture.md](docs/architecture.md): sistemin nasıl çalıştığı. Kod yazmadan önce ilgili bölümü oku.
 - [DECISIONS.md](DECISIONS.md): kararlar ve nedenleri. Bir tasarımı değiştirmeden önce ilgili kararı oku.
 
 ## Çalışma kuralları
@@ -18,7 +19,7 @@ Doğal dille yazılan kampanya isteğini kitleye ve SMS/e-posta içeriğine çev
 ## Kod kuralları
 
 - Domain kodu PostgreSQL'i, HTTP'yi, LLM provider'ı ve mesaj provider'ını import etmez.
-- Interface yalnızca birden fazla gerçek uygulaması olan yerde.
+- `app` veritabanını, LLM'i ve mesaj provider'ını `app`'te tanımlı interface'lerle kullanır, bağlantı `main`'de kurulur. Başka yerde interface yalnızca birden fazla gerçek uygulama varsa.
 - İşin kuyruktan alınması ile işlenmesi ayrı. Kafka soyutlaması yazma.
 - İş kuralları belirli bir dildeki kelimelere bakmaz.
 
