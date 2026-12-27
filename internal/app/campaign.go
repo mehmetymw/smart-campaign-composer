@@ -33,6 +33,10 @@ const (
 	ReasonInvalidRule    Reason = "invalid_rule"
 	ReasonInvalidContent Reason = "invalid_content"
 	ReasonInternal       Reason = "internal"
+	// ReasonTimeout means the preparation took too long or its process disappeared.
+	ReasonTimeout Reason = "timeout"
+	// ReasonInterrupted means the API was shut down during the preparation.
+	ReasonInterrupted Reason = "interrupted"
 )
 
 type Campaign struct {
@@ -44,12 +48,21 @@ type Campaign struct {
 	Status  Status
 	Reason  Reason
 	Version int
+	// Preparation counts how often the campaign was prepared.
+	Preparation int
 	// Unsupported lists the parts of the request that stopped the campaign.
 	Unsupported []domain.Unsupported
 	// Preview is nil until the rule is ready.
 	Preview *Preview
 	// Content is nil until it is written.
 	Content *domain.Content
+}
+
+// Preparation is one run that prepares a campaign. Once another one has started or this one has
+// ended, the store refuses its results with ErrPreparationOver.
+type Preparation struct {
+	CampaignID string
+	Number     int
 }
 
 // Preview is the audience as shown before approval.
@@ -77,6 +90,8 @@ type CampaignSummary struct {
 var (
 	ErrNotFound     = errors.New("campaign not found")
 	ErrUserNotFound = errors.New("user not found")
+	// ErrPreparationOver means the result of a preparation came too late.
+	ErrPreparationOver = errors.New("the preparation is over")
 	// ErrRequestEmpty and ErrRequestTooLong reject a campaign request before it is saved.
 	ErrRequestEmpty   = errors.New("campaign request is empty")
 	ErrRequestTooLong = errors.New("campaign request is too long")
@@ -90,15 +105,22 @@ var (
 
 // Store is the database. Each method is one step of the campaign.
 type Store interface {
-	CreateCampaign(ctx context.Context, request, llm string) (Campaign, error)
+	// CreateCampaign starts the first preparation, which may take as long as limit.
+	CreateCampaign(ctx context.Context, request, llm string, limit time.Duration) (Campaign, error)
+	// StartPreparation prepares a campaign again if Campaign.CanPrepare allows it. It deletes the
+	// content and keeps the preview.
+	StartPreparation(ctx context.Context, id string, version int, llm string, limit time.Duration) (Campaign, error)
+	// FailExpiredPreparations ends the preparations that are over their limit with ReasonTimeout
+	// and returns how many there were.
+	FailExpiredPreparations(ctx context.Context) (int, error)
 	// Campaign returns ErrNotFound for an unknown id.
 	Campaign(ctx context.Context, id string) (Campaign, error)
 	// Campaigns returns the newest campaigns first.
 	Campaigns(ctx context.Context) ([]CampaignSummary, error)
 	// SavePreview counts the audience of the rule at the given time and stores both.
-	SavePreview(ctx context.Context, id string, rule domain.Rule, now time.Time) error
+	SavePreview(ctx context.Context, p Preparation, rule domain.Rule, now time.Time) error
 	// SaveContent stores the content and turns the campaign into a draft.
-	SaveContent(ctx context.Context, id string, content domain.Content) error
+	SaveContent(ctx context.Context, p Preparation, content domain.Content) error
 	// Approve writes the messages and starts the campaign, all or nothing. It calls check while
 	// the campaign is locked. With ErrAudienceChanged it also returns the updated campaign.
 	Approve(ctx context.Context, id string, version int, now time.Time, check func(Campaign) error) (Campaign, error)
@@ -109,7 +131,7 @@ type Store interface {
 	Stats(ctx context.Context, id string) (Stats, error)
 	// EndPreparation marks the campaign as stopped or failed. The rule is nil unless it is what
 	// stopped the campaign.
-	EndPreparation(ctx context.Context, id string, status Status, reason Reason, rule *domain.Rule) error
+	EndPreparation(ctx context.Context, p Preparation, status Status, reason Reason, rule *domain.Rule) error
 	// WithdrawConsent returns ErrUserNotFound for an unknown user.
 	WithdrawConsent(ctx context.Context, userID int64, channel domain.Channel) error
 }

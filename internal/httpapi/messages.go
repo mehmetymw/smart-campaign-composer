@@ -23,6 +23,8 @@ const (
 	messageStaleEdit          = "Kampanya siz bakarken değişti, değişikliğiniz kaydedilmedi. Güncel halini açıp yeniden deneyin."
 	messageNotEditable        = "Yalnızca taslak kampanyalar düzenlenebilir."
 	messageChannelNotWritten  = "Bu kanalın içeriği yok. Kanalı eklemek için isteği yeniden yazın."
+	messageStalePreparation   = "Kampanya siz bakarken değişti, içerik yeniden üretilmedi. Güncel halini kontrol edip yeniden deneyin."
+	messageCannotPrepare      = "Bu kampanyanın içeriği yeniden üretilemez."
 	messageWarningNotAccepted = "Kabul edilmemiş bir uyarı var. Uyarıları okuyup yeniden onaylayın."
 	messageAudienceChanged    = "Kişi sayıları değişti, kampanya başlamadı. Yeni sayıları kontrol edip yeniden onaylayın."
 )
@@ -39,6 +41,8 @@ var reasonMessages = map[app.Reason]string{
 	app.ReasonInvalidRule:    "LLM geçerli bir kitle kuralı üretemedi.",
 	app.ReasonInvalidContent: "LLM geçerli bir içerik üretemedi.",
 	app.ReasonInternal:       messageInternalError,
+	app.ReasonTimeout:        "Hazırlık zamanında bitmedi. Yeniden deneyin.",
+	app.ReasonInterrupted:    "Sunucu kapandığı için hazırlık yarıda kaldı. Yeniden deneyin.",
 }
 
 // unsupportedMessages explain why a part of the request stopped the campaign.

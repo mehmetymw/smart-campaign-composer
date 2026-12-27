@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,15 +22,6 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool}
 }
 
-func (s *Store) CreateCampaign(ctx context.Context, request, llm string) (app.Campaign, error) {
-	c := app.Campaign{Request: request, LLM: llm}
-	err := s.pool.QueryRow(ctx, `
-		INSERT INTO campaigns (request, llm) VALUES ($1, $2)
-		RETURNING id::text, created_at, status, version`,
-		request, llm).Scan(&c.ID, &c.CreatedAt, &c.Status, &c.Version)
-	return c, err
-}
-
 func (s *Store) Campaign(ctx context.Context, id string) (app.Campaign, error) {
 	return readCampaign(ctx, s.pool, id, false)
 }
@@ -49,7 +39,7 @@ func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Ca
 		return app.Campaign{}, app.ErrNotFound
 	}
 	sql := `
-		SELECT id::text, created_at, request, llm, status, reason, version,
+		SELECT id::text, created_at, request, llm, status, reason, version, preparation,
 		       rule, channels, audience_total, audience_sms, audience_email, salutation
 		FROM campaigns WHERE id = $1`
 	if lock {
@@ -64,7 +54,7 @@ func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Ca
 		salutation        *string
 	)
 	err := db.QueryRow(ctx, sql, key).
-		Scan(&c.ID, &c.CreatedAt, &c.Request, &c.LLM, &c.Status, &reason, &c.Version,
+		Scan(&c.ID, &c.CreatedAt, &c.Request, &c.LLM, &c.Status, &reason, &c.Version, &c.Preparation,
 			&rule, &channels, &total, &sms, &email, &salutation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Campaign{}, app.ErrNotFound
@@ -110,20 +100,6 @@ func (s *Store) Campaigns(ctx context.Context) ([]app.CampaignSummary, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[app.CampaignSummary])
 }
 
-func (s *Store) SavePreview(ctx context.Context, id string, rule domain.Rule, now time.Time) error {
-	channels := rule.SelectedChannels()
-	audience, err := countAudience(ctx, s.pool, rule, channels, now)
-	if err != nil {
-		return fmt.Errorf("count audience: %w", err)
-	}
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE campaigns
-		SET rule = $2, channels = $3, audience_total = $4, audience_sms = $5, audience_email = $6
-		WHERE id = $1 AND status = 'preparing'`,
-		id, rule, channels, audience.Total, audience.SMS, audience.Email)
-	return expectOneRow(tag.RowsAffected(), err)
-}
-
 func countAudience(ctx context.Context, db querier, rule domain.Rule, channels []domain.Channel, now time.Time) (app.Audience, error) {
 	q := &query{}
 	segment, err := segmentCondition(q, rule, now)
@@ -138,39 +114,4 @@ func countAudience(ctx context.Context, db querier, rule domain.Rule, channels [
 		       count(*) FILTER (WHERE `+email+`)
 		FROM users u WHERE `+segment, q.args...).Scan(&a.Total, &a.SMS, &a.Email)
 	return a, err
-}
-
-func (s *Store) SaveContent(ctx context.Context, id string, content domain.Content) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			UPDATE campaigns SET status = 'draft', salutation = $2
-			WHERE id = $1 AND status = 'preparing' AND rule IS NOT NULL`, id, content.Salutation)
-		if err := expectOneRow(tag.RowsAffected(), err); err != nil {
-			return err
-		}
-		for _, m := range content.Messages {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO campaign_contents (campaign_id, channel, subject, body) VALUES ($1, $2, $3, $4)`,
-				id, m.Channel, m.Subject, m.Body); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
-func (s *Store) EndPreparation(ctx context.Context, id string, status app.Status, reason app.Reason, rule *domain.Rule) error {
-	tag, err := s.pool.Exec(ctx, `
-		UPDATE campaigns SET status = $2, reason = $3, rule = coalesce($4, rule)
-		WHERE id = $1 AND status = 'preparing'`,
-		id, status, reason, rule)
-	return expectOneRow(tag.RowsAffected(), err)
-}
-
-// expectOneRow reports an update that hit nothing because the row is not in the expected status any more.
-func expectOneRow(affected int64, err error) error {
-	if err == nil && affected != 1 {
-		return errors.New("nothing updated, the status has changed")
-	}
-	return err
 }

@@ -48,6 +48,10 @@ func run(ctx context.Context) error {
 		Handler:           httpapi.NewHandler(campaigns, pool.Ping),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	// The preparations have to end first, because browsers stay connected to follow them.
+	server.RegisterOnShutdown(campaigns.Stop)
+	go campaigns.RecoverPreparations(ctx)
+
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
 	slog.Info("api listening", "addr", listenAddr, "llm", model.Name())
