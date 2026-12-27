@@ -15,7 +15,8 @@ type Mock struct{}
 type mockExample struct {
 	request string
 	// rule is raw JSON, so it goes through the same checks as real LLM output.
-	rule    string
+	rule string
+	// content is empty if the rule stops the campaign.
 	content domain.Content
 }
 
@@ -46,6 +47,131 @@ var mockExamples = []mockExample{
 				},
 			},
 		},
+	},
+	{
+		request: "Son 3 ayda en az 1.000 TL harcayan kullanıcılara sadece SMS ile %15 indirim duyurusu gönder.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "total_spend", "op": "gte", "amount": 1000, "last": {"value": 3, "unit": "month"}}
+			],
+			"channels": ["sms"],
+			"unsupported": []
+		}`,
+		content: domain.Content{
+			Salutation: "Değerli müşterimiz",
+			Messages: []domain.Message{
+				{
+					Channel: domain.SMS,
+					Body:    "{{first_name}}, bizi tercih ettiğiniz için teşekkürler! Yeni alışverişinizde %15 indirim sizi bekliyor.",
+				},
+			},
+		},
+	},
+	{
+		request: "Tüm kullanıcılara %10 indirim duyurusu gönder.",
+		rule: `{
+			"audience": "all",
+			"criteria": [],
+			"channels": null,
+			"unsupported": []
+		}`,
+		content: domain.Content{
+			Salutation: "Değerli müşterimiz",
+			Messages: []domain.Message{
+				{
+					Channel: domain.SMS,
+					Body:    "{{first_name}}, tüm ürünlerde %10 indirim başladı. İyi alışverişler!",
+				},
+				{
+					Channel: domain.Email,
+					Subject: "%10 indirim başladı",
+					Body:    "Merhaba {{first_name}},\n\nTüm ürünlerde %10 indirim başladı.\n\nİyi alışverişler!",
+				},
+			},
+		},
+	},
+	{
+		request: "İstanbul hariç, son 2 haftada kayıt olmuş ve hiç alışveriş yapmamış kullanıcılara %20 hoş geldin indirimi gönder.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "city", "op": "not_in", "values": ["İstanbul"]},
+				{"type": "signup", "op": "did", "last": {"value": 2, "unit": "week"}},
+				{"type": "purchase", "op": "did_not"}
+			],
+			"channels": null,
+			"unsupported": []
+		}`,
+		content: domain.Content{
+			Salutation: "Değerli üyemiz",
+			Messages: []domain.Message{
+				{
+					Channel: domain.SMS,
+					Body:    "{{first_name}}, aramıza hoş geldin! İlk alışverişinde %20 indirim seni bekliyor.",
+				},
+				{
+					Channel: domain.Email,
+					Subject: "Hoş geldin! İlk alışverişine %20 indirim",
+					Body:    "Merhaba {{first_name}},\n\nAramıza katıldığın için teşekkürler. İlk alışverişinde %20 indirim seni bekliyor.\n\nKeyifli alışverişler!",
+				},
+			},
+		},
+	},
+	{
+		request: "Email a 25% discount to customers in Ankara or Izmir who spent less than 500 TL in the last year.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "city", "op": "in", "values": ["Ankara", "İzmir"]},
+				{"type": "total_spend", "op": "lt", "amount": 500, "last": {"value": 1, "unit": "year"}}
+			],
+			"channels": ["email"],
+			"unsupported": []
+		}`,
+		content: domain.Content{
+			Salutation: "Dear customer",
+			Messages: []domain.Message{
+				{
+					Channel: domain.Email,
+					Subject: "Your 25% discount is here",
+					Body:    "Hello {{first_name}},\n\nEnjoy a 25% discount on your next order.\n\nHappy shopping!",
+				},
+			},
+		},
+	},
+	{
+		request: "Ankara'da yaşayan 30 yaşından küçük kullanıcılara %20 indirim gönder.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "city", "op": "in", "values": ["Ankara"]}
+			],
+			"channels": null,
+			"unsupported": [
+				{"text": "30 yaşından küçük", "reason": "criterion"}
+			]
+		}`,
+	},
+	{
+		request: "Çok harcayan kullanıcılara %20 indirim gönder.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [],
+			"channels": null,
+			"unsupported": [
+				{"text": "Çok harcayan", "reason": "vague"}
+			]
+		}`,
+	},
+	{
+		request: "SMS ile %20 indirim duyurusu gönder.",
+		rule: `{
+			"audience": "unspecified",
+			"criteria": [],
+			"channels": ["sms"],
+			"unsupported": []
+		}`,
 	},
 }
 
