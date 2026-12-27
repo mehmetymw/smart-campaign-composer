@@ -34,6 +34,8 @@ export interface Campaign extends CampaignSummary {
   /** Parts of the request that stopped the campaign. */
   unsupported: { text: string; message: string }[]
   version: number
+  /** Whether the content can be written again, or the preparation retried after a failure. */
+  can_prepare: boolean
   blockers: string[]
   /** Each one has to be accepted by its id to approve this version. */
   warnings: { id: string; message: string }[]
@@ -42,10 +44,12 @@ export interface Campaign extends CampaignSummary {
     channels: Channel[]
     audience: { total: number; sms: number; email: number }
   } | null
-  content: {
-    salutation: string
-    messages: Message[]
-  } | null
+  content: Content | null
+}
+
+export interface Content {
+  salutation: string
+  messages: Message[]
 }
 
 export interface Message {
@@ -72,6 +76,24 @@ export const approveCampaign = (id: string, version: number, acceptedWarnings: s
   post<Campaign>(`/api/campaigns/${encodeURIComponent(id)}/approve`, { version, accepted_warnings: acceptedWarnings })
 export const editCampaign = (id: string, version: number, edit: CampaignEdit) =>
   send<Campaign>('PATCH', `/api/campaigns/${encodeURIComponent(id)}`, { version, ...edit })
+
+/** Writes the content again. The rule stays if it was valid. */
+export const prepareCampaign = (id: string, version: number) =>
+  post<Campaign>(`/api/campaigns/${encodeURIComponent(id)}/prepare`, { version })
+
+/**
+ * Follows the content while it is written. Each call of onContent replaces the text before.
+ * The browser connects again by itself, except when the server says there is nothing to follow.
+ */
+export function followContent(id: string, onContent: (content: Content) => void, onDone: () => void) {
+  const stream = new EventSource(`/api/campaigns/${encodeURIComponent(id)}/stream`)
+  stream.addEventListener('content', (event) => onContent(JSON.parse(event.data)))
+  stream.addEventListener('done', () => {
+    stream.close()
+    onDone()
+  })
+  return stream
+}
 
 /** The message can be shown to the user. */
 export class ApiError extends Error {

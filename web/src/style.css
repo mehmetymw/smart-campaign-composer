@@ -56,7 +56,7 @@ th:first-child { font-weight: normal; text-align: left; }
 .message .toggle { display: block; margin-bottom: 0.4rem; }
 fieldset.message { margin: 0 0 0.8rem; }
 form label { display: block; margin-bottom: 0.5rem; }
-form button + button { margin-left: 0.5rem; }
+button.secondary + button.secondary, form button + button { margin-left: 0.5rem; }
 form button.example { margin-left: 0; }
 .warning { display: flex; gap: 0.6rem; margin: 1rem 0; }
 .too-long { color: #b3261e; font-weight: 600; }

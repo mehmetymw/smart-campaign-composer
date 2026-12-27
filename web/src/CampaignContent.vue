@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { editCampaign, type ApiError, type Campaign, type CampaignEdit, type Channel, type Message } from './api'
 import { channelLabels } from './labels'
 
@@ -8,7 +8,7 @@ const props = defineProps<{
   content: NonNullable<Campaign['content']>
   disabled: boolean
 }>()
-const emit = defineEmits<{ changed: [campaign: Campaign]; reload: []; editing: [editing: boolean] }>()
+const emit = defineEmits<{ changed: [campaign: Campaign]; reload: []; regenerate: []; editing: [editing: boolean] }>()
 
 const variable = '{{first_name}}'
 
@@ -21,6 +21,7 @@ const isDraft = computed(() => props.campaign.status === 'draft')
 const isSelected = (channel: Channel) => props.campaign.preview?.channels.includes(channel) ?? false
 
 watch(() => form.value !== undefined || saving.value, (editing) => emit('editing', editing))
+onBeforeUnmount(() => emit('editing', false))
 
 function startEditing() {
   error.value = ''
@@ -67,6 +68,12 @@ async function toggle(channel: Channel, event: Event) {
   if (await save(props.campaign.version, { channels })) return
   checkbox.checked = isSelected(channel)
   emit('reload')
+}
+
+function regenerate() {
+  if (confirm('Şu anki metinler ve elle yaptığınız değişiklikler silinecek. İçerik yeniden üretilsin mi?')) {
+    emit('regenerate')
+  }
 }
 
 /** Counts like the server: characters, with the salutation in place of the name. */
@@ -140,6 +147,9 @@ function length(message: Message & { subject: string }) {
       </p>
       <button v-if="isDraft" type="button" class="secondary" :disabled="disabled || saving" @click="startEditing">
         İçeriği düzenle
+      </button>
+      <button v-if="isDraft" type="button" class="secondary" :disabled="disabled || saving" @click="regenerate">
+        Yeniden üret
       </button>
     </template>
   </section>
