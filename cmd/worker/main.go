@@ -14,11 +14,16 @@ import (
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/httpapi"
+	"smart-campaign-composer/internal/openfiles"
 	"smart-campaign-composer/internal/postgres"
 	"smart-campaign-composer/internal/provider"
 )
 
-const healthAddr = ":9100"
+const (
+	healthAddr = ":9100"
+	// openFiles is more than the connections for the messages of both channels.
+	openFiles = 512
+)
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -31,6 +36,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	openfiles.Reserve(openFiles)
 	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
