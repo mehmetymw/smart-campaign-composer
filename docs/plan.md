@@ -63,7 +63,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Yazılacak:** `send_slots`, kanalı durdurma, `Retry-After` (mimari 9). Worker şu an 20 mesaj alıp hepsinin bitmesini bekliyor, tek yavaş yanıt diğerlerini de bekletiyor. Biten mesajın yerine hemen yenisi alınacak
 - **Karşıladığı:** GON-6, 8; K-011, 040, 041
 - **Bitti:** Birden fazla worker varken hiçbir 1 saniyelik pencerede kanal başına 100 istek aşılmaz.
-- **Testler:** provider'daki varış zamanları, saniye ve tarih biçimli `Retry-After`, bozuk ve çok uzun değerler, provider yavaş yanıt verirken de kanal başına saniyede 90 isteğe ulaşılması
+- **Testler:** provider'daki varış zamanları, saniye ve tarih biçimli `Retry-After`, bozuk ve çok uzun değerler, provider yavaş yanıt verirken worker'ın 20'lik grubun bitmesini beklememesi, veritabanı saati atlayınca da sınırın aşılmaması
 - **Risk:** 50 ms'lik pay Windows'taki Docker'da dar gelebilir. Parça küçük bir ölçümle başlar.
 
 ### [x] 6. Kuralın tamamı

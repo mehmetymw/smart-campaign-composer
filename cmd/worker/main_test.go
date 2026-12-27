@@ -111,20 +111,34 @@ func TestKilledWorkerLosesAndRepeatsNothing(t *testing.T) {
 }
 
 // GON-6, K-011, K-040 and architecture section 8: all workers together keep to the limit, also with
-// retries, and still reach 90 requests per second although every answer takes a second.
+// retries, and a worker refills every free place without waiting for the other messages it took.
+// The speed is only logged, it depends on the machine.
 func TestWorkersShareTheRateLimit(t *testing.T) {
 	const (
 		messages   = 300 // per channel, the first request for each one fails
 		measured   = 500 // requests per channel in about 5.5 seconds, 200 of them are retries
 		answerTime = time.Second
-		// A missed slot is lost, so a busy machine sends a little less than the 90 per second.
-		wantRate = 90 * 0.95
+		// Nothing is answered before so many requests of the channel are open. 3 workers that wait
+		// for each group of 20 messages never have more than 60.
+		together = 100
+		// The workers give up on a request after 10 seconds.
+		patience = 8 * time.Second
 	)
 	pool := postgrestest.New(t)
 	queueMessages(t, pool, messages, messages)
 	arrivals := &arrivals{}
+	answering := map[string]chan struct{}{"sms": make(chan struct{}), "email": make(chan struct{})}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, first := arrivals.add(r)
+		n, first := arrivals.add(r)
+		channel := r.Header.Get("Channel")
+		if n == together {
+			close(answering[channel])
+		}
+		select {
+		case <-answering[channel]:
+		case <-r.Context().Done():
+			return
+		}
 		select {
 		case <-time.After(answerTime):
 		case <-r.Context().Done():
@@ -137,6 +151,14 @@ func TestWorkersShareTheRateLimit(t *testing.T) {
 	t.Cleanup(provider.Close)
 	for range 3 {
 		startWorker(t, pool, provider.URL)
+	}
+	giveUp := time.After(patience)
+	for channel, started := range answering {
+		select {
+		case <-started:
+		case <-giveUp:
+			t.Fatalf("%s: got %d requests at the same time, want %d", channel, len(arrivals.of(channel)), together)
+		}
 	}
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if len(arrivals.of("sms")) >= measured && len(arrivals.of("email")) >= measured {
@@ -152,11 +174,7 @@ func TestWorkersShareTheRateLimit(t *testing.T) {
 		expectWithinLimit(t, channel, times)
 		// The first second is left out, the workers start one after another.
 		steady := times[90:measured]
-		rate := float64(len(steady)-1) / steady[len(steady)-1].Sub(steady[0]).Seconds()
-		t.Logf("%s: %.1f requests per second", channel, rate)
-		if rate < wantRate {
-			t.Errorf("%s: got %.1f requests per second, want at least %.1f", channel, rate, wantRate)
-		}
+		t.Logf("%s: %.1f requests per second", channel, float64(len(steady)-1)/steady[len(steady)-1].Sub(steady[0]).Seconds())
 	}
 }
 
