@@ -22,10 +22,12 @@ type campaignResponse struct {
 	Message     string                `json:"message,omitempty"`
 	Unsupported []unsupportedResponse `json:"unsupported"`
 	Version     int                   `json:"version"`
-	Blockers    []string              `json:"blockers"`
-	Warnings    []warningResponse     `json:"warnings"`
-	Preview     *previewResponse      `json:"preview"`
-	Content     *contentResponse      `json:"content"`
+	// CanPrepare offers to write the content again, or to retry after a failure.
+	CanPrepare bool              `json:"can_prepare"`
+	Blockers   []string          `json:"blockers"`
+	Warnings   []warningResponse `json:"warnings"`
+	Preview    *previewResponse  `json:"preview"`
+	Content    *contentResponse  `json:"content"`
 }
 
 // unsupportedResponse quotes the request and says why that part cannot be fulfilled.
@@ -139,7 +141,7 @@ func getConfig(campaigns *app.Campaigns) http.HandlerFunc {
 func toResponse(c app.Campaign) campaignResponse {
 	response := campaignResponse{
 		ID: c.ID, CreatedAt: c.CreatedAt, Request: c.Request, LLM: c.LLM,
-		Status: c.Status, Message: reasonMessages[c.Reason], Version: c.Version,
+		Status: c.Status, Message: reasonMessages[c.Reason], Version: c.Version, CanPrepare: c.CanPrepare(),
 		Unsupported: []unsupportedResponse{}, Blockers: []string{}, Warnings: []warningResponse{},
 	}
 	for _, u := range c.Unsupported {
@@ -164,12 +166,7 @@ func toResponse(c app.Campaign) campaignResponse {
 		}
 	}
 	if c.Content != nil {
-		response.Content = &contentResponse{Salutation: c.Content.Salutation}
-		for _, m := range c.Content.Messages {
-			response.Content.Messages = append(response.Content.Messages, messageResponse{
-				Channel: string(m.Channel), Subject: m.Subject, Body: m.Body, MaxLength: m.Channel.MaxLength(),
-			})
-		}
+		response.Content = toContentResponse(*c.Content)
 	}
 	return response
 }
