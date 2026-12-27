@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smart-campaign-composer/internal/mockprovider"
+	"smart-campaign-composer/internal/openfiles"
 	"smart-campaign-composer/internal/postgres/postgrestest"
 )
 
@@ -27,14 +31,16 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// The provider of these tests runs in this process. It must not hold up connections itself.
+	openfiles.Reserve(openFiles)
 	os.Exit(m.Run())
 }
 
 // GON-2, GON-9: a worker is killed in the middle of its requests, as a real process.
 func TestKilledWorkerLosesAndRepeatsNothing(t *testing.T) {
-	const messages = 30 // more than a worker takes at once, so some are still waiting
+	const messages = 30 // most of them still wait for their slot when the first ones arrive
 	pool := postgrestest.New(t)
-	queueMessages(t, pool, messages)
+	queueMessages(t, pool, messages, 0)
 	store, err := mockprovider.NewStore(t.Context(), pool)
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +76,9 @@ func TestKilledWorkerLosesAndRepeatsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = worker.Wait()
+	// PostgreSQL may still be busy with its last commands, and one of them could renew a claim.
+	waitForNone(t, pool, `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND application_name = 'worker'`)
 	if n := count(t, pool, `SELECT count(*) FROM messages WHERE status = 'sending'`); n == 0 {
 		t.Fatal("no message was left behind, the worker was not killed in time")
 	}
@@ -80,10 +89,7 @@ func TestKilledWorkerLosesAndRepeatsNothing(t *testing.T) {
 	}
 	healthy.Store(true)
 	worker = startWorker(t, pool, provider.URL)
-	const unfinished = `SELECT count(*) FROM messages WHERE status IN ('pending', 'sending')`
-	for deadline := time.Now().Add(20 * time.Second); count(t, pool, unfinished) > 0 && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitUntilFinished(t, pool)
 
 	if n := count(t, pool, `SELECT count(*) FROM messages WHERE status = 'sent'`); n != messages {
 		t.Errorf("got %d sent messages, want %d", n, messages)
@@ -104,12 +110,164 @@ func TestKilledWorkerLosesAndRepeatsNothing(t *testing.T) {
 	}
 }
 
+// GON-6, K-011, K-040 and architecture section 8: all workers together keep to the limit, also with
+// retries, and still reach 90 requests per second although every answer takes a second.
+func TestWorkersShareTheRateLimit(t *testing.T) {
+	const (
+		messages   = 300 // per channel, the first request for each one fails
+		measured   = 500 // requests per channel in about 5.5 seconds, 200 of them are retries
+		answerTime = time.Second
+		// A missed slot is lost, so a busy machine sends a little less than the 90 per second.
+		wantRate = 90 * 0.95
+	)
+	pool := postgrestest.New(t)
+	queueMessages(t, pool, messages, messages)
+	arrivals := &arrivals{}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, first := arrivals.add(r)
+		select {
+		case <-time.After(answerTime):
+		case <-r.Context().Done():
+			return
+		}
+		if first {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	for range 3 {
+		startWorker(t, pool, provider.URL)
+	}
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if len(arrivals.of("sms")) >= measured && len(arrivals.of("email")) >= measured {
+			break
+		}
+	}
+
+	for _, channel := range []string{"sms", "email"} {
+		times := arrivals.of(channel)
+		if len(times) < measured {
+			t.Fatalf("%s: got %d requests in 20 seconds, want %d", channel, len(times), measured)
+		}
+		expectWithinLimit(t, channel, times)
+		// The first second is left out, the workers start one after another.
+		steady := times[90:measured]
+		rate := float64(len(steady)-1) / steady[len(steady)-1].Sub(steady[0]).Seconds()
+		t.Logf("%s: %.1f requests per second", channel, rate)
+		if rate < wantRate {
+			t.Errorf("%s: got %.1f requests per second, want at least %.1f", channel, rate, wantRate)
+		}
+	}
+}
+
+// GON-8, K-041: one 429 stops the channel for all workers, also for messages that have their slot
+// already. It is no attempt, and the other channel goes on.
+func TestThrottledChannelPausesForAllWorkers(t *testing.T) {
+	const (
+		pause = 2 * time.Second
+		// Requests may still arrive until the worker has read the answer and stored the pause.
+		notice = 200 * time.Millisecond
+	)
+	pool := postgrestest.New(t)
+	queueMessages(t, pool, 150, 250)
+	arrivals := &arrivals{}
+	var throttledAt atomic.Pointer[time.Time]
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n, _ := arrivals.add(r); n == 30 && r.Header.Get("Channel") == "sms" {
+			now := time.Now()
+			throttledAt.Store(&now)
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	t.Cleanup(provider.Close)
+	for range 2 {
+		startWorker(t, pool, provider.URL)
+	}
+	waitUntilFinished(t, pool)
+
+	if n := count(t, pool, `SELECT count(*) FROM messages WHERE status = 'sent' AND attempts = 1`); n != 400 {
+		t.Errorf("got %d messages sent with 1 attempt, want 400", n)
+	}
+	if throttledAt.Load() == nil {
+		t.Fatal("no request got 429")
+	}
+	during := func(channel string) (n int) {
+		for _, at := range arrivals.of(channel) {
+			if after := at.Sub(*throttledAt.Load()); after > notice && after < pause {
+				n++
+			}
+		}
+		return n
+	}
+	if n := during("sms"); n != 0 {
+		t.Errorf("%d SMS arrived during the pause, want none", n)
+	}
+	if n := during("email"); n < 100 { // 162 at 90 per second
+		t.Errorf("%d e-mails arrived during the pause of SMS, want at least 100", n)
+	}
+	for _, channel := range []string{"sms", "email"} {
+		expectWithinLimit(t, channel, arrivals.of(channel))
+	}
+}
+
+// arrivals records when requests reach the provider.
+type arrivals struct {
+	mu    sync.Mutex
+	times map[string][]time.Time
+	keys  map[string]bool
+}
+
+// add returns the number of the request on its channel and whether it is the first with its key.
+// It leaves the channel in the header of the request.
+func (a *arrivals) add(r *http.Request) (n int, first bool) {
+	at := time.Now()
+	var m struct{ Channel string }
+	_ = json.NewDecoder(r.Body).Decode(&m)
+	r.Header.Set("Channel", m.Channel)
+	key := r.Header.Get("Idempotency-Key")
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.times == nil {
+		a.times, a.keys = map[string][]time.Time{}, map[string]bool{}
+	}
+	first = !a.keys[key]
+	a.keys[key] = true
+	a.times[m.Channel] = append(a.times[m.Channel], at)
+	return len(a.times[m.Channel]), first
+}
+
+// of returns the arrivals on the channel in order.
+func (a *arrivals) of(channel string) []time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.SortedFunc(slices.Values(a.times[channel]), time.Time.Compare)
+}
+
+// expectWithinLimit checks every window of one second, wherever it starts.
+func expectWithinLimit(t *testing.T, channel string, times []time.Time) {
+	t.Helper()
+	most, start := 0, 0
+	for end := range times {
+		for times[end].Sub(times[start]) >= time.Second {
+			start++
+		}
+		most = max(most, end-start+1)
+	}
+	t.Logf("%s: at most %d requests within a second", channel, most)
+	if most > 100 {
+		t.Errorf("%s: got %d requests within a second, want at most 100", channel, most)
+	}
+}
+
 func startWorker(t *testing.T, pool *pgxpool.Pool, providerURL string) *exec.Cmd {
 	t.Helper()
 	db := pool.Config().ConnConfig
 	databaseURL := url.URL{
 		Scheme: "postgres", User: url.UserPassword(db.User, db.Password),
 		Host: fmt.Sprintf("%s:%d", db.Host, db.Port), Path: db.Database,
+		RawQuery: "application_name=worker",
 	}
 	worker := exec.Command(os.Args[0])
 	worker.Env = append(os.Environ(), runAsWorker+"=1", "DATABASE_URL="+databaseURL.String(), "PROVIDER_URL="+providerURL)
@@ -124,21 +282,37 @@ func startWorker(t *testing.T, pool *pgxpool.Pool, providerURL string) *exec.Cmd
 	return worker
 }
 
-// queueMessages writes an approved campaign with one SMS per user.
-func queueMessages(t *testing.T, pool *pgxpool.Pool, n int) {
+func waitUntilFinished(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	waitForNone(t, pool, `SELECT count(*) FROM messages WHERE status IN ('pending', 'sending')`)
+}
+
+// waitForNone waits until the query counts nothing. It gives up after a while, the later checks then fail.
+func waitForNone(t *testing.T, pool *pgxpool.Pool, sql string) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); count(t, pool, sql) > 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// queueMessages writes an approved campaign with so many SMS and e-mails, at most one of each per user.
+func queueMessages(t *testing.T, pool *pgxpool.Pool, sms, email int) {
 	t.Helper()
 	_, err := pool.Exec(t.Context(), `
 		WITH campaign AS (
 			INSERT INTO campaigns (request, llm, status, salutation) VALUES ('request', 'test', 'approved', 'Merhaba') RETURNING id
 		), content AS (
-			INSERT INTO campaign_contents (campaign_id, channel, subject, body) SELECT id, 'sms', '', 'Merhaba' FROM campaign
+			INSERT INTO campaign_contents (campaign_id, channel, subject, body) SELECT id, channel, 'Merhaba', 'Merhaba' FROM campaign, unnest(ARRAY['sms', 'email']) channel
 		), added AS (
 			INSERT INTO users (phone, email, signed_up_at, sms_consent, email_consent)
-			SELECT '+90555' || lpad(n::text, 7, '0'), n || '@example.com', now(), true, false FROM generate_series(1, $1::int) n
-			RETURNING id, phone
+			SELECT '+90555' || lpad(n::text, 7, '0'), n || '@example.com', now(), true, true
+			FROM generate_series(1, greatest($1::int, $2::int)) n
+			RETURNING id, phone, email
 		)
 		INSERT INTO messages (campaign_id, user_id, channel, address)
-		SELECT campaign.id, added.id, 'sms', added.phone FROM campaign, added`, n)
+		SELECT campaign.id, added.id, 'sms', phone FROM campaign, added WHERE right(phone, 7)::int <= $1
+		UNION ALL
+		SELECT campaign.id, added.id, 'email', email FROM campaign, added WHERE right(phone, 7)::int <= $2`, sms, email)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,6 +21,7 @@ var allowedImports = map[string][]string{
 	"provider":     {"app", "domain"},
 	"httpapi":      {"app", "domain"},
 	"mockprovider": {},
+	"openfiles":    {},
 }
 
 // postgrestest only helps tests, so the table does not list it.
@@ -68,7 +69,7 @@ func TestPackageImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pkg := range []string{"domain", "app", "postgres", "llm", "provider", "httpapi", "mockprovider"} {
+	for _, pkg := range []string{"domain", "app", "postgres", "llm", "provider", "httpapi", "mockprovider", "openfiles"} {
 		if !checked[pkg] {
 			t.Errorf("no file of %s was checked", pkg)
 		}

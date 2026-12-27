@@ -70,6 +70,62 @@ func TestEachApprovedMessageIsHandedOutOnce(t *testing.T) {
 	}
 }
 
+// Architecture section 8, K-052: at most 200 messages per channel at once, a finished one makes room
+// for the next, and the channels do not wait for each other.
+func TestSlowMessagesHoldUpNoOthers(t *testing.T) {
+	const users = 250 // each gets an SMS and an e-mail
+	type progress struct{ smsStarted, smsFinished, emailFinished int64 }
+	cases := []struct {
+		name    string
+		endless int64 // so many SMS never finish
+		paused  bool
+		want    progress
+	}{
+		{"one message never finishes", 1, false, progress{users, users - 1, users}},
+		{"no SMS ever finishes", users, false, progress{200, 0, users}},
+		{"SMS is paused", 0, true, progress{0, 0, users}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pool := postgrestest.New(t)
+			store := postgres.NewStore(pool)
+			insertUsers(t, pool, users)
+			approveCampaign(t, store)
+			if c.paused {
+				pauseSMS(t, store, time.Minute)
+			}
+
+			ctx, stop := context.WithCancel(t.Context())
+			var smsStarted, smsFinished, emailFinished atomic.Int64
+			release := make(chan struct{})
+			var worker sync.WaitGroup
+			worker.Go(func() {
+				store.Consume(ctx, func(_ context.Context, m app.QueuedMessage) {
+					if m.Template.Channel == domain.Email {
+						emailFinished.Add(1)
+						return
+					}
+					if smsStarted.Add(1) <= c.endless {
+						<-release
+					}
+					smsFinished.Add(1)
+				})
+			})
+			now := func() progress { return progress{smsStarted.Load(), smsFinished.Load(), emailFinished.Load()} }
+			for deadline := time.Now().Add(10 * time.Second); now() != c.want && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			time.Sleep(100 * time.Millisecond) // it must also stay like this
+			if got := now(); got != c.want {
+				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+			stop()
+			close(release)
+			worker.Wait()
+		})
+	}
+}
+
 // Architecture section 8: a stopping worker finishes the messages it has taken and takes no others.
 func TestConsumeFinishesTakenMessagesBeforeReturning(t *testing.T) {
 	pool := postgrestest.New(t)
@@ -238,6 +294,46 @@ func TestAttemptRenewsTheClaim(t *testing.T) {
 	}
 }
 
+// GON-8, K-041: the pause is for all workers and also for a message that has its slot already.
+func TestPausedChannelStartsNoAttempt(t *testing.T) {
+	pool, store, m := takeOne(t)
+	other := postgres.NewStore(pool)
+	if _, open, err := store.ReserveSlot(t.Context(), domain.SMS); !open || err != nil {
+		t.Fatalf("slot before the pause: got open %v and error %v, want open", open, err)
+	}
+	pauseSMS(t, other, time.Minute)
+	pauseSMS(t, other, time.Second) // does not shorten the first one
+	if count(t, pool, `SELECT count(*) FROM send_slots
+		WHERE channel = 'sms' AND paused_until - now() BETWEEN interval '50 seconds' AND interval '60 seconds'`) != 1 {
+		t.Error("the pause does not last 60 seconds")
+	}
+
+	if _, allowed, err := store.StartAttempt(t.Context(), m.Claim); allowed || err != nil {
+		t.Errorf("start attempt: got allowed %v and error %v, want neither", allowed, err)
+	}
+	for channel, want := range map[domain.Channel]bool{domain.SMS: false, domain.Email: true} {
+		if _, open, err := store.ReserveSlot(t.Context(), channel); open != want || err != nil {
+			t.Errorf("slot for %s: got open %v and error %v, want open %v", channel, open, err, want)
+		}
+	}
+
+	mustExec(t, pool, `UPDATE send_slots SET paused_until = now()`)
+	if next := retake(t, store); next.Attempts != (domain.Attempts{}) {
+		t.Errorf("after the pause: got %+v, want no attempt so far", next.Attempts)
+	}
+}
+
+// K-040: a request may leave at most 50 ms late.
+func TestLengthOfSlot(t *testing.T) {
+	slot, open, err := postgres.NewStore(postgrestest.New(t)).ReserveSlot(t.Context(), domain.SMS)
+	if !open || err != nil {
+		t.Fatalf("got open %v and error %v, want open", open, err)
+	}
+	if length := slot.End.Sub(slot.Start); length > 50*time.Millisecond {
+		t.Errorf("got a slot of %v, want at most 50ms", length)
+	}
+}
+
 // K-039: a worker that comes back after another one took its message cannot change anything.
 func TestLateWorkerChangesNothing(t *testing.T) {
 	cases := []struct {
@@ -274,6 +370,7 @@ func TestLateWorkerChangesNothing(t *testing.T) {
 			}
 			for write, err := range map[string]error{
 				"start":   startErr,
+				"cancel":  store.CancelAttempt(t.Context(), late, time.Time{}),
 				"requeue": store.Requeue(t.Context(), late, true, 0),
 				"finish":  store.FinishMessage(t.Context(), late, app.SendFailed, app.ReasonRejected),
 			} {
@@ -295,22 +392,27 @@ var histories = []struct {
 	// What the next worker must know.
 	count         int
 	maybeAccepted bool
+	requested     bool // at least one request has left
 }{
-	{"crash before the first request", func(*testing.T, *postgres.Store, app.Claim) {}, 0, false},
+	{"crash before the first request", func(*testing.T, *postgres.Store, app.Claim) {}, 0, false, false},
+	{"429", func(t *testing.T, store *postgres.Store, claim app.Claim) {
+		cancel(t, store, claim, attempt(t, store, claim).First)
+		requeue(t, store, claim, false, 0)
+	}, 0, false, true},
 	{"crash during a request", func(t *testing.T, store *postgres.Store, claim app.Claim) {
 		attempt(t, store, claim)
-	}, 1, true},
+	}, 1, true, true},
 	{"temporary failure", func(t *testing.T, store *postgres.Store, claim app.Claim) {
 		attempt(t, store, claim)
 		requeue(t, store, claim, false, 0)
-	}, 1, false},
+	}, 1, false, true},
 	{"temporary failure after an unknown one", func(t *testing.T, store *postgres.Store, claim app.Claim) {
 		attempt(t, store, claim)
 		requeue(t, store, claim, true, 0)
 		claim = retake(t, store).Claim
 		attempt(t, store, claim)
 		requeue(t, store, claim, false, 0)
-	}, 2, true},
+	}, 2, true, true},
 }
 
 // GON-7, K-039, architecture section 8: a cut off attempt counts, and "maybe accepted" is never forgotten.
@@ -326,18 +428,58 @@ func TestNextWorkerKnowsEarlierAttempts(t *testing.T) {
 				t.Errorf("got %+v, want %d attempts and maybe accepted %v", next.Attempts, h.count, h.maybeAccepted)
 			}
 			// The 23 hours start with the first request, not when the message is queued or taken.
-			if next.Attempts.First.IsZero() != (h.count == 0) {
-				t.Errorf("got first attempt at %v after %d attempts", next.Attempts.First, h.count)
+			if next.Attempts.First.IsZero() == h.requested {
+				t.Errorf("got first request at %v, want a time only if one has left", next.Attempts.First)
 			}
 			got := attempt(t, store, next.Claim)
 			if got.Count != h.count+1 || got.MaybeAccepted != h.maybeAccepted || got.First.IsZero() {
 				t.Errorf("new attempt: got %+v, want number %d and maybe accepted %v", got, h.count+1, h.maybeAccepted)
 			}
-			if h.count > 0 && !got.First.Equal(next.Attempts.First) {
+			if h.requested && !got.First.Equal(next.Attempts.First) {
 				t.Errorf("the first attempt moved from %v to %v", next.Attempts.First, got.First)
 			}
 		})
 	}
+}
+
+// GON-7, K-040: a request that missed its slot has not left. It is no attempt and starts no 23 hours.
+func TestMissedSlotLeavesNoTrace(t *testing.T) {
+	for _, h := range histories {
+		t.Run(h.name, func(t *testing.T) {
+			pool, store, m := takeOne(t)
+			h.happens(t, store, m.Claim)
+			letTimePass(t, pool, m.ID)
+			before := retake(t, store)
+
+			ctx, stop := context.WithCancel(t.Context())
+			provider := &fakeProvider{}
+			if err := app.NewSender(lateOutbox{store, stop}, provider).Send(ctx, before); err != nil {
+				t.Fatal(err)
+			}
+			if len(provider.got) != 0 {
+				t.Errorf("sent %v, want nothing", provider.got)
+			}
+			got, want := retake(t, store).Attempts, before.Attempts
+			if got.Count != want.Count || got.MaybeAccepted != want.MaybeAccepted || !got.First.Equal(want.First) {
+				t.Errorf("got %+v, want still %+v", got, want)
+			}
+		})
+	}
+}
+
+// lateOutbox only has slots that are over. The worker is stopped after the first one.
+type lateOutbox struct {
+	*postgres.Store
+	stop func()
+}
+
+func (o lateOutbox) ReserveSlot(context.Context, domain.Channel) (app.Slot, bool, error) {
+	return app.Slot{}, true, nil
+}
+
+func (o lateOutbox) CancelAttempt(ctx context.Context, claim app.Claim, first time.Time) error {
+	defer o.stop()
+	return o.Store.CancelAttempt(ctx, claim, first)
 }
 
 // KAN-4, TKP-2, TKP-6.
@@ -410,26 +552,34 @@ func TestFinalStatusAfterOneAttempt(t *testing.T) {
 	}
 }
 
-// GON-7, TKP-2, TKP-6: 8 attempts with the same key, then the message is over.
+// GON-7, TKP-2, TKP-6: 8 attempts with the same key, then the message is over. 429 is no attempt.
 func TestMessageIsTriedEightTimes(t *testing.T) {
 	const temporary = app.OutcomeTemporary
 	cases := []struct {
 		name     string
 		outcomes []app.Outcome
+		requests int
 		want     string
 	}{
-		{"never accepted", slices.Repeat([]app.Outcome{temporary}, 9), "failed attempts_used_up"},
+		{"never accepted", slices.Repeat([]app.Outcome{temporary}, 9), 8, "failed attempts_used_up"},
 		{"one answer was lost", append([]app.Outcome{temporary, app.OutcomeUnknown}, slices.Repeat([]app.Outcome{temporary}, 7)...),
-			"uncertain attempts_used_up"},
+			8, "uncertain attempts_used_up"},
+		{"9 times 429 before", append(slices.Repeat([]app.Outcome{app.OutcomeThrottled}, 9), slices.Repeat([]app.Outcome{temporary}, 9)...),
+			17, "failed attempts_used_up"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			pool, store, m := takeOne(t)
-			letTimePass(t, pool, m.ID)
 			provider := &fakeProvider{outcomes: map[string][]app.Outcome{m.Address: c.outcomes}}
-			sendAll(t, pool, store, provider)
-			if want := slices.Repeat([]string{m.ID}, 8); !slices.Equal(provider.got[m.Address], want) {
-				t.Errorf("got requests with keys %q, want 8 with %q", provider.got[m.Address], m.ID)
+			sender := app.NewSender(store, provider)
+			for range c.requests {
+				letTimePass(t, pool, m.ID)
+				if err := sender.Send(t.Context(), retake(t, store)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want := slices.Repeat([]string{m.ID}, c.requests); !slices.Equal(provider.got[m.Address], want) {
+				t.Errorf("got requests with keys %q, want %d with %q", provider.got[m.Address], c.requests, m.ID)
 			}
 			if got := finalStatus(t, pool); got != c.want {
 				t.Errorf("got %q, want %q", got, c.want)
@@ -438,14 +588,15 @@ func TestMessageIsTriedEightTimes(t *testing.T) {
 	}
 }
 
-// fakeProvider gives each address its outcomes in turn and remembers the keys it got.
+// fakeProvider gives each address its outcomes in turn and remembers the keys it got. The pause after
+// 429 is short.
 type fakeProvider struct {
 	outcomes map[string][]app.Outcome
 	mu       sync.Mutex
 	got      map[string][]string
 }
 
-func (p *fakeProvider) Send(_ context.Context, d app.Delivery) (app.Outcome, error) {
+func (p *fakeProvider) Send(_ context.Context, d app.Delivery) (app.Answer, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.got == nil {
@@ -454,12 +605,12 @@ func (p *fakeProvider) Send(_ context.Context, d app.Delivery) (app.Outcome, err
 	p.got[d.Address] = append(p.got[d.Address], d.Key)
 	n := len(p.got[d.Address])
 	if n > len(p.outcomes[d.Address]) {
-		return app.OutcomeRejected, errors.New("unexpected request")
+		return app.Answer{Outcome: app.OutcomeRejected}, errors.New("unexpected request")
 	}
 	if outcome := p.outcomes[d.Address][n-1]; outcome != app.OutcomeAccepted {
-		return outcome, errors.New("not accepted")
+		return app.Answer{Outcome: outcome, RetryAfter: time.Millisecond}, errors.New("not accepted")
 	}
-	return app.OutcomeAccepted, nil
+	return app.Answer{Outcome: app.OutcomeAccepted}, nil
 }
 
 // sendAll works like the worker until every message is final, but does not wait before a retry.
@@ -533,6 +684,20 @@ func attempt(t *testing.T, store *postgres.Store, claim app.Claim) domain.Attemp
 func requeue(t *testing.T, store *postgres.Store, claim app.Claim, maybeAccepted bool, wait time.Duration) {
 	t.Helper()
 	if err := store.Requeue(t.Context(), claim, maybeAccepted, wait); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cancel(t *testing.T, store *postgres.Store, claim app.Claim, first time.Time) {
+	t.Helper()
+	if err := store.CancelAttempt(t.Context(), claim, first); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pauseSMS(t *testing.T, store *postgres.Store, wait time.Duration) {
+	t.Helper()
+	if err := store.PauseChannel(t.Context(), domain.SMS, wait); err != nil {
 		t.Fatal(err)
 	}
 }

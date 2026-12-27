@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,7 +21,7 @@ var delivery = app.Delivery{
 	Message: domain.Message{Channel: domain.SMS, Body: "Merhaba Ayşe"},
 }
 
-// Architecture section 9. 429 belongs to part 5.
+// Architecture section 9.
 func TestOutcomeOfAnswer(t *testing.T) {
 	answer := func(status int) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
@@ -34,6 +35,7 @@ func TestOutcomeOfAnswer(t *testing.T) {
 		{"202", answer(202), app.OutcomeAccepted},
 		{"400", answer(400), app.OutcomeRejected},
 		{"422", answer(422), app.OutcomeRejected},
+		{"429", answer(429), app.OutcomeThrottled},
 		{"500", answer(500), app.OutcomeTemporary},
 		{"503", answer(503), app.OutcomeTemporary},
 		{"502", answer(502), app.OutcomeUnknown},
@@ -49,11 +51,51 @@ func TestOutcomeOfAnswer(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
 			got, err := provider.NewClient(server.URL).Send(ctx, delivery)
-			if got != c.want || (err == nil) != (c.want == app.OutcomeAccepted) {
-				t.Errorf("got outcome %v and error %v, want outcome %v and an error unless accepted", got, err, c.want)
+			if got.Outcome != c.want || (err == nil) != (c.want == app.OutcomeAccepted) {
+				t.Errorf("got outcome %v and error %v, want outcome %v and an error unless accepted", got.Outcome, err, c.want)
 			}
 			if requests.Load() != 1 {
 				t.Errorf("got %d requests, want 1", requests.Load())
+			}
+		})
+	}
+}
+
+// GON-8, K-041. The clock of this provider is years behind, so a date only makes sense next to its Date header.
+func TestRetryAfter(t *testing.T) {
+	const date = "Wed, 01 Jan 2020 10:00:00 GMT"
+	cases := []struct {
+		name, value string
+		want        time.Duration
+	}{
+		{"seconds", "7", 7 * time.Second},
+		{"date", "Wed, 01 Jan 2020 10:00:30 GMT", 30 * time.Second},
+
+		{"missing", "", time.Second},
+		{"not a time", "soon", time.Second},
+		{"fraction", "2.5", time.Second},
+		{"zero", "0", time.Second},
+		{"negative", "-5", time.Second},
+		{"date in the past", "Wed, 01 Jan 2020 09:59:00 GMT", time.Second},
+		{"date is now", date, time.Second},
+
+		{"one hour", "3600", time.Hour},
+		{"seconds over one hour", "3601", time.Hour},
+		{"date over one hour", "Fri, 03 Jan 2020 10:00:00 GMT", time.Hour},
+		{"too many digits for a number", strings.Repeat("9", 100), time.Hour},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server, _ := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Date", date)
+				if c.value != "" {
+					w.Header().Set("Retry-After", c.value)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			})
+			got, _ := provider.NewClient(server.URL).Send(t.Context(), delivery)
+			if want := (app.Answer{Outcome: app.OutcomeThrottled, RetryAfter: c.want}); got != want {
+				t.Errorf("Retry-After %q: got %+v, want %+v", c.value, got, want)
 			}
 		})
 	}
@@ -63,8 +105,8 @@ func TestOutcomeOfAnswer(t *testing.T) {
 func TestUnreachableProviderIsTemporary(t *testing.T) {
 	server, _ := newServer(t, nil)
 	server.Close()
-	if got, err := provider.NewClient(server.URL).Send(t.Context(), delivery); got != app.OutcomeTemporary || err == nil {
-		t.Errorf("got outcome %v and error %v, want temporary with an error", got, err)
+	if got, err := provider.NewClient(server.URL).Send(t.Context(), delivery); got.Outcome != app.OutcomeTemporary || err == nil {
+		t.Errorf("got outcome %v and error %v, want temporary with an error", got.Outcome, err)
 	}
 }
 
@@ -80,11 +122,11 @@ func TestBrokenReusedConnectionIsNotRetried(t *testing.T) {
 	second := delivery
 	second.Key = "second"
 
-	if got, err := client.Send(t.Context(), delivery); got != app.OutcomeAccepted {
-		t.Fatalf("first message: got outcome %v and error %v, want accepted", got, err)
+	if got, err := client.Send(t.Context(), delivery); got.Outcome != app.OutcomeAccepted {
+		t.Fatalf("first message: got outcome %v and error %v, want accepted", got.Outcome, err)
 	}
-	if got, _ := client.Send(t.Context(), second); got != app.OutcomeUnknown {
-		t.Errorf("second message: got outcome %v, want unknown", got)
+	if got, _ := client.Send(t.Context(), second); got.Outcome != app.OutcomeUnknown {
+		t.Errorf("second message: got outcome %v, want unknown", got.Outcome)
 	}
 	if requests.Load() != 2 {
 		t.Errorf("got %d requests for 2 messages", requests.Load())
@@ -97,8 +139,8 @@ func TestIdleConnectionClosedByProvider(t *testing.T) {
 	server, requests := newServer(t, func(http.ResponseWriter, *http.Request) {})
 	client := provider.NewClient(server.URL)
 	for n := range int64(500) {
-		if got, err := client.Send(t.Context(), delivery); got != app.OutcomeAccepted {
-			t.Fatalf("message %d: got outcome %v and error %v, want accepted", n+1, got, err)
+		if got, err := client.Send(t.Context(), delivery); got.Outcome != app.OutcomeAccepted {
+			t.Fatalf("message %d: got outcome %v and error %v, want accepted", n+1, got.Outcome, err)
 		}
 		if requests.Load() != n+1 {
 			t.Fatalf("got %d requests for %d messages", requests.Load(), n+1)
@@ -142,8 +184,8 @@ func TestRequestCarriesTheMessage(t *testing.T) {
 				}
 			})
 			d := app.Delivery{Key: "m1", Address: "address", Message: c.message}
-			if outcome, err := provider.NewClient(server.URL).Send(t.Context(), d); outcome != app.OutcomeAccepted {
-				t.Fatalf("got outcome %v and error %v, want accepted", outcome, err)
+			if got, err := provider.NewClient(server.URL).Send(t.Context(), d); got.Outcome != app.OutcomeAccepted {
+				t.Fatalf("got outcome %v and error %v, want accepted", got.Outcome, err)
 			}
 			if request != "POST /messages" || key != "m1" || got != c.want {
 				t.Errorf("got %s with key %q and %+v, want POST /messages with key m1 and %+v", request, key, got, c.want)

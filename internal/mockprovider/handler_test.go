@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -152,6 +153,67 @@ func TestEveryArrivalIsRecorded(t *testing.T) {
 	expectCount(t, pool, "arrivals", 4, `SELECT count(*) FROM provider_requests`)
 }
 
+// GON-10, architecture section 13. Every request may start a new period here, so its end shows in a
+// Retry-After that is long again.
+func TestThrottlingIsAPeriodOfOneChannel(t *testing.T) {
+	const period = 2 * time.Second
+	pool := postgrestest.New(t)
+	url := start(t, pool, mockprovider.Faults{ThrottleRate: 1, ThrottleTime: period})
+	email := message{Channel: "email", To: "1@example.com", Subject: "Merhaba", Body: "Merhaba"}
+	requests := 0
+	expectWait := func(when string, m message, want int) {
+		t.Helper()
+		seconds, date, sent := retryAfter(t, url, m)
+		requests += sent
+		if seconds != want {
+			t.Errorf("%s: got Retry-After %d, want %d", when, seconds, want)
+		}
+		// A date has no fractions of a second either and may be up to a second later.
+		if date < want || date > want+1 {
+			t.Errorf("%s: got a date %d seconds ahead, want %d or one more", when, date, want)
+		}
+	}
+
+	expectWait("first SMS", sms, 2)
+	started := time.Now()
+	time.Sleep(time.Until(started.Add(1200 * time.Millisecond)))
+	expectWait("SMS after 1.2 seconds", sms, 1)
+	expectWait("first e-mail", email, 2)
+	time.Sleep(time.Until(started.Add(period + 50*time.Millisecond)))
+	expectWait("SMS after the period", sms, 2)
+
+	expectCount(t, pool, "arrivals", requests, `SELECT count(*) FROM provider_requests`)
+	expectCount(t, pool, "decisions", 0, `SELECT count(*) FROM provider_messages`)
+}
+
+// retryAfter sends requests until the provider has answered with both forms, and returns them in seconds.
+func retryAfter(t *testing.T, url string, m message) (seconds, date, requests int) {
+	t.Helper()
+	for requests = 1; requests <= 50; requests++ {
+		response := post(t, url, "key", m)
+		if response == nil || response.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("got %+v, want 429", response)
+		}
+		value := response.Header.Get("Retry-After")
+		if n, err := strconv.Atoi(value); err == nil {
+			seconds = n
+		} else if at, err := http.ParseTime(value); err == nil {
+			now, err := http.ParseTime(response.Header.Get("Date"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			date = int(at.Sub(now).Seconds())
+		} else {
+			t.Fatalf("got Retry-After %q, want seconds or a date", value)
+		}
+		if seconds != 0 && date != 0 {
+			return seconds, date, requests
+		}
+	}
+	t.Fatal("50 answers used the same form of Retry-After")
+	return 0, 0, 0
+}
+
 // start runs a provider with its own store. Several of them on one database are like restarts.
 func start(t *testing.T, pool *pgxpool.Pool, faults mockprovider.Faults) (url string) {
 	t.Helper()
@@ -167,6 +229,15 @@ func start(t *testing.T, pool *pgxpool.Pool, faults mockprovider.Faults) (url st
 // send returns the status of the answer, or connectionBroke.
 func send(t *testing.T, url, key string, m message) int {
 	t.Helper()
+	if response := post(t, url, key, m); response != nil {
+		return response.StatusCode
+	}
+	return connectionBroke
+}
+
+// post returns nil if there was no answer. The body is already closed.
+func post(t *testing.T, url, key string, m message) *http.Response {
+	t.Helper()
 	body, err := json.Marshal(m)
 	if err != nil {
 		t.Error(err)
@@ -174,16 +245,16 @@ func send(t *testing.T, url, key string, m message) int {
 	request, err := http.NewRequest(http.MethodPost, url+"/messages", strings.NewReader(string(body)))
 	if err != nil {
 		t.Error(err)
-		return connectionBroke
+		return nil
 	}
 	request.Header.Set("Idempotency-Key", key)
 	request.Close = true // net/http may repeat a request on a reused connection
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return connectionBroke
+		return nil
 	}
-	defer response.Body.Close()
-	return response.StatusCode
+	_ = response.Body.Close()
+	return response
 }
 
 func expectCount(t *testing.T, pool *pgxpool.Pool, what string, want int, sql string, args ...any) {
