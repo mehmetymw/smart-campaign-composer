@@ -1,0 +1,27 @@
+# Smart Campaign Composer
+
+Doğal dille yazılan kampanya isteğini kitleye ve SMS/e-posta içeriğine çeviren, onaylatan, mock provider'a gönderen ve canlı izleten sistem.
+
+## Nereye bakılır
+
+- [docs/requirements.md](docs/requirements.md): sistemin ne yapacağı. Bir davranıştan emin değilsen önce buraya bak.
+- [DECISIONS.md](DECISIONS.md): kararlar ve nedenleri. Bir tasarımı değiştirmeden önce ilgili kararı oku.
+
+## Çalışma kuralları
+
+- Belirsiz veya çelişen yerde varsayım yapma, kullanıcıya sor.
+- Kararı yeni bir neden olmadan değiştirme. Değişirse eskisini silme, DECISIONS.md'nin başındaki yöntemi uygula.
+- Davranışı veya kararı değiştiren commit, ilgili belgeyi de günceller.
+- Testleri bağımsız sub-agent'lar yazar. Kullanıcı okuyup onaylamadan test commit'lenmez.
+- Commit'ler küçük ve İngilizce. Squash, rebase, amend ve force push yok.
+
+## Kod kuralları
+
+- Domain kodu PostgreSQL'i, HTTP'yi, LLM provider'ı ve mesaj provider'ını import etmez.
+- Interface yalnızca birden fazla gerçek uygulaması olan yerde.
+- İşin kuyruktan alınması ile işlenmesi ayrı. Kafka soyutlaması yazma.
+- İş kuralları belirli bir dildeki kelimelere bakmaz.
+
+## Bu dosya
+
+Kısa kalır. Yalnızca her oturumda gereken kurallar ve yönlendirmeler durur, ayrıntı ilgili belgeye yazılır.
