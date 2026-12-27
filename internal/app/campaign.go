@@ -1,0 +1,104 @@
+// Package app runs the campaign steps. It reaches the database and the LLM through the
+// interfaces defined here.
+package app
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"smart-campaign-composer/internal/domain"
+)
+
+type Status string
+
+const (
+	Preparing Status = "preparing"
+	Stopped   Status = "stopped"
+	Failed    Status = "failed"
+	Draft     Status = "draft"
+	Approved  Status = "approved"
+)
+
+// Reason says why a campaign stopped or failed.
+type Reason string
+
+const (
+	ReasonMockLimit      Reason = "mock_limit"
+	ReasonLLMError       Reason = "llm_error"
+	ReasonInvalidRule    Reason = "invalid_rule"
+	ReasonInvalidContent Reason = "invalid_content"
+	ReasonInternal       Reason = "internal"
+)
+
+type Campaign struct {
+	ID        string
+	CreatedAt time.Time
+	Request   string
+	// LLM is the name of the model that prepared the campaign.
+	LLM     string
+	Status  Status
+	Reason  Reason
+	Version int
+	// Preview is nil until the rule is ready.
+	Preview *Preview
+	// Content is nil until it is written.
+	Content *domain.Content
+}
+
+// Preview is the audience as shown before approval.
+type Preview struct {
+	Rule     domain.Rule
+	Channels []domain.Channel
+	Audience Audience
+}
+
+// Audience counts the users who can be reached on the selected channels.
+type Audience struct {
+	Total int
+	SMS   int
+	Email int
+}
+
+// CampaignSummary is one line of the campaign list.
+type CampaignSummary struct {
+	ID        string
+	CreatedAt time.Time
+	Request   string
+	Status    Status
+}
+
+var (
+	ErrNotFound = errors.New("campaign not found")
+	// ErrRequestEmpty and ErrRequestTooLong reject a campaign request before it is saved.
+	ErrRequestEmpty   = errors.New("campaign request is empty")
+	ErrRequestTooLong = errors.New("campaign request is too long")
+	// ErrUnknownExample means the mock LLM only knows its own example requests.
+	ErrUnknownExample = errors.New("not one of the mock examples")
+)
+
+// Store is the database. Each method is one step of the campaign.
+type Store interface {
+	CreateCampaign(ctx context.Context, request, llm string) (Campaign, error)
+	// Campaign returns ErrNotFound for an unknown id.
+	Campaign(ctx context.Context, id string) (Campaign, error)
+	// Campaigns returns the newest campaigns first.
+	Campaigns(ctx context.Context) ([]CampaignSummary, error)
+	// SavePreview counts the audience of the rule at the given time and stores both.
+	SavePreview(ctx context.Context, id string, rule domain.Rule, now time.Time) error
+	// SaveContent stores the content and turns the campaign into a draft.
+	SaveContent(ctx context.Context, id string, content domain.Content) error
+	// EndPreparation marks the campaign as stopped or failed.
+	EndPreparation(ctx context.Context, id string, status Status, reason Reason) error
+}
+
+// LLM writes the rule and the content. Its output is untrusted.
+type LLM interface {
+	// Name is stored with the campaign.
+	Name() string
+	// Examples returns the only requests a mock understands, or nil for a real LLM.
+	Examples() []string
+	// GenerateRule returns the rule as JSON.
+	GenerateRule(ctx context.Context, request string) ([]byte, error)
+	GenerateContent(ctx context.Context, request string, channels []domain.Channel) (domain.Content, error)
+}
