@@ -26,6 +26,8 @@ type mockExample struct {
 	rule string
 	// content is empty if the rule stops the campaign.
 	content domain.Content
+	// invalidContent comes first if it is set, and content is its correction.
+	invalidContent domain.Content
 }
 
 var mockExamples = []mockExample{
@@ -208,6 +210,32 @@ var mockExamples = []mockExample{
 			"unsupported": []
 		}`,
 	},
+	{
+		request: "Son 90 günde alışveriş yapmamış Ankara'daki kullanıcılara %15 indirimi sıcak bir dille duyur.",
+		rule: `{
+			"audience": "filtered",
+			"criteria": [
+				{"type": "city", "op": "in", "values": ["Ankara"]},
+				{"type": "purchase", "op": "did_not", "last": {"value": 90, "unit": "day"}}
+			],
+			"channels": null,
+			"unsupported": []
+		}`,
+		invalidContent: domain.Content{
+			Salutation: "Değerli müşterimiz",
+			Messages: []domain.Message{
+				{Channel: domain.SMS, Body: "Merhaba {{first_name}}, bir süredir görüşemedik ve sizi gerçekten çok özledik. Yeniden buluşmamızı kutlamak için bütün alışverişlerinizde geçerli %15 indirim hazırladık. Sizi aramızda görmek bizi çok mutlu eder."},
+				{Channel: domain.Email, Subject: "Sizi özledik: %15 indirim", Body: "Merhaba {{first_name}},\n\nBir süredir görüşemedik ve sizi özledik.\n\nYeniden buluşmamız için size %15 indirim hazırladık. Sizi tekrar aramızda görmek isteriz."},
+			},
+		},
+		content: domain.Content{
+			Salutation: "Değerli müşterimiz",
+			Messages: []domain.Message{
+				{Channel: domain.SMS, Body: "Merhaba {{first_name}}, sizi özledik! Yeniden buluşmamız için size %15 indirim hazırladık."},
+				{Channel: domain.Email, Subject: "Sizi özledik: %15 indirim", Body: "Merhaba {{first_name}},\n\nBir süredir görüşemedik ve sizi özledik.\n\nYeniden buluşmamız için size %15 indirim hazırladık. Sizi tekrar aramızda görmek isteriz."},
+			},
+		},
+	},
 }
 
 func (Mock) Name() string { return "mock" }
@@ -226,12 +254,16 @@ func (Mock) GenerateRule(_ context.Context, request string, _ *app.Correction) (
 }
 
 func (m Mock) GenerateContent(ctx context.Context, request string, _ []domain.Channel,
-	_ *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
+	correction *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
 	example, err := findExample(request)
 	if err != nil {
 		return domain.Content{}, "", err
 	}
-	return example.content, "", m.write(ctx, example.content, show)
+	content := example.content
+	if correction == nil && len(example.invalidContent.Messages) > 0 {
+		content = example.invalidContent
+	}
+	return content, "", m.write(ctx, content, show)
 }
 
 // write shows the content word by word.
