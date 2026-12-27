@@ -79,7 +79,7 @@ func TestWhoIsInTheAudience(t *testing.T) {
 	pool := postgrestest.New(t)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			mustExec(t, pool, `TRUNCATE users, cart_events, orders`)
+			mustExec(t, pool, `TRUNCATE users, cart_events, orders, messages`)
 			if err := insertUser(t, pool, pgx.NamedArgs{"city": c.city}); err != nil {
 				t.Fatal(err)
 			}

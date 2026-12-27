@@ -33,9 +33,27 @@ func (s *Store) CreateCampaign(ctx context.Context, request, llm string) (app.Ca
 }
 
 func (s *Store) Campaign(ctx context.Context, id string) (app.Campaign, error) {
+	return readCampaign(ctx, s.pool, id, false)
+}
+
+// querier is a connection pool or a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// readCampaign reads a campaign, and with lock keeps others from changing it until the transaction ends.
+func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Campaign, error) {
 	var key pgtype.UUID
 	if err := key.Scan(id); err != nil {
 		return app.Campaign{}, app.ErrNotFound
+	}
+	sql := `
+		SELECT id::text, created_at, request, llm, status, reason, version,
+		       rule, channels, audience_total, audience_sms, audience_email, salutation
+		FROM campaigns WHERE id = $1`
+	if lock {
+		sql += " FOR UPDATE"
 	}
 	var (
 		c                 app.Campaign
@@ -45,10 +63,7 @@ func (s *Store) Campaign(ctx context.Context, id string) (app.Campaign, error) {
 		total, sms, email *int
 		salutation        *string
 	)
-	err := s.pool.QueryRow(ctx, `
-		SELECT id::text, created_at, request, llm, status, reason, version,
-		       rule, channels, audience_total, audience_sms, audience_email, salutation
-		FROM campaigns WHERE id = $1`, key).
+	err := db.QueryRow(ctx, sql, key).
 		Scan(&c.ID, &c.CreatedAt, &c.Request, &c.LLM, &c.Status, &reason, &c.Version,
 			&rule, &channels, &total, &sms, &email, &salutation)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -67,7 +82,7 @@ func (s *Store) Campaign(ctx context.Context, id string) (app.Campaign, error) {
 	}
 	if salutation != nil {
 		// SMS comes first, as in domain.Channels.
-		rows, err := s.pool.Query(ctx, `
+		rows, err := db.Query(ctx, `
 			SELECT channel, subject, body FROM campaign_contents
 			WHERE campaign_id = $1 ORDER BY channel DESC`, key)
 		if err != nil {
@@ -147,10 +162,10 @@ func (s *Store) EndPreparation(ctx context.Context, id string, status app.Status
 	return expectOneRow(tag.RowsAffected(), err)
 }
 
-// expectOneRow reports an update that hit nothing because the campaign is no longer preparing.
+// expectOneRow reports an update that hit nothing because the row is not in the expected status any more.
 func expectOneRow(affected int64, err error) error {
 	if err == nil && affected != 1 {
-		return errors.New("campaign is not being prepared")
+		return errors.New("nothing updated, the status has changed")
 	}
 	return err
 }

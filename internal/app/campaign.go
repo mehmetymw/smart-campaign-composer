@@ -88,6 +88,10 @@ type Store interface {
 	SavePreview(ctx context.Context, id string, rule domain.Rule, now time.Time) error
 	// SaveContent stores the content and turns the campaign into a draft.
 	SaveContent(ctx context.Context, id string, content domain.Content) error
+	// Approve writes the messages and starts the campaign, all or nothing. It calls check while
+	// the campaign is locked. With ErrAudienceChanged it also returns the updated campaign.
+	Approve(ctx context.Context, id string, version int, now time.Time, check func(Campaign) error) (Campaign, error)
+	Stats(ctx context.Context, id string) (Stats, error)
 	// EndPreparation marks the campaign as stopped or failed.
 	EndPreparation(ctx context.Context, id string, status Status, reason Reason) error
 }
