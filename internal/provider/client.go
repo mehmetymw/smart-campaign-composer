@@ -8,14 +8,21 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
+	"strconv"
+	"strings"
 	"time"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
 )
 
-// requestTimeout covers the whole request, including reading the answer.
-const requestTimeout = 10 * time.Second
+const (
+	// requestTimeout covers the whole request, including reading the answer.
+	requestTimeout = 10 * time.Second
+	// defaultPause is used when a 429 does not say how long to wait.
+	defaultPause = time.Second
+	maxPause     = time.Hour
+)
 
 // Client implements app.Provider.
 type Client struct {
@@ -44,12 +51,12 @@ type messageRequest struct {
 	Body    string         `json:"body"`
 }
 
-func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Outcome, error) {
+func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Answer, error) {
 	payload, err := json.Marshal(messageRequest{
 		Channel: d.Message.Channel, To: d.Address, Subject: d.Message.Subject, Body: d.Message.Body,
 	})
 	if err != nil {
-		return app.OutcomeUnknown, err
+		return app.Answer{Outcome: app.OutcomeUnknown}, err
 	}
 	// Without a connection nothing can have reached the provider.
 	connected := false
@@ -58,30 +65,56 @@ func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Outcome, error) 
 	})
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/messages", bytes.NewReader(payload))
 	if err != nil {
-		return app.OutcomeUnknown, err
+		return app.Answer{Outcome: app.OutcomeUnknown}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", d.Key)
 	response, err := c.http.Do(request)
 	if err != nil && !connected {
-		return app.OutcomeTemporary, err
+		return app.Answer{Outcome: app.OutcomeTemporary}, err
 	}
 	if err != nil {
-		return app.OutcomeUnknown, err
+		return app.Answer{Outcome: app.OutcomeUnknown}, err
 	}
 	defer response.Body.Close()
 
 	code := response.StatusCode
 	if code >= 200 && code < 300 {
-		return app.OutcomeAccepted, nil
+		return app.Answer{Outcome: app.OutcomeAccepted}, nil
 	}
 	err = fmt.Errorf("provider answered %d", code)
 	switch {
-	case code == http.StatusTooManyRequests, code == http.StatusInternalServerError, code == http.StatusServiceUnavailable:
-		return app.OutcomeTemporary, err
+	case code == http.StatusTooManyRequests:
+		return app.Answer{Outcome: app.OutcomeThrottled, RetryAfter: retryAfter(response.Header)}, err
+	case code == http.StatusInternalServerError, code == http.StatusServiceUnavailable:
+		return app.Answer{Outcome: app.OutcomeTemporary}, err
 	case code >= 400 && code < 500:
-		return app.OutcomeRejected, err
+		return app.Answer{Outcome: app.OutcomeRejected}, err
 	default:
-		return app.OutcomeUnknown, err
+		return app.Answer{Outcome: app.OutcomeUnknown}, err
 	}
+}
+
+// retryAfter reads how long to wait from a 429. The header holds seconds or a date.
+func retryAfter(header http.Header) time.Duration {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	var wait time.Duration
+	if at, err := http.ParseTime(value); err == nil {
+		// The clock of the provider may differ from ours.
+		now, err := http.ParseTime(header.Get("Date"))
+		if err != nil {
+			now = time.Now()
+		}
+		wait = at.Sub(now)
+	} else if value != "" && strings.Trim(value, "0123456789") == "" {
+		seconds, err := strconv.Atoi(value)
+		if err != nil || seconds > int(maxPause/time.Second) {
+			return maxPause // also for a number that is too long to read
+		}
+		wait = time.Duration(seconds) * time.Second
+	}
+	if wait <= 0 {
+		return defaultPause
+	}
+	return min(wait, maxPause)
 }

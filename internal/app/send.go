@@ -69,11 +69,27 @@ type QueuedMessage struct {
 	Template   domain.Message
 }
 
-// Outbox records how a message is doing. Every method returns ErrClaimLost if the claim is over.
+// Slot is the time in which one request may leave. All workers together keep to the rate limit
+// because each request has a slot of its own.
+type Slot struct {
+	Start time.Time
+	End   time.Time
+}
+
+// Outbox records how a message is doing and when the next request may leave.
+// Every method that gets a claim returns ErrClaimLost if the claim is over.
 type Outbox interface {
-	// StartAttempt checks the consent right before sending, renews the claim and counts the attempt.
-	// It reports false if the message must not be sent, and has then already recorded that.
+	// ReserveSlot returns the next free slot of the channel. It reports false if the channel is paused.
+	ReserveSlot(ctx context.Context, channel domain.Channel) (Slot, bool, error)
+	// PauseChannel keeps all workers from sending on the channel for the given time.
+	PauseChannel(ctx context.Context, channel domain.Channel, wait time.Duration) error
+	// StartAttempt checks the consent and the pause right before sending, renews the claim and
+	// counts the attempt. It reports false if the message must not be sent now, and has then
+	// already ended it or put it back in the queue.
 	StartAttempt(ctx context.Context, claim Claim) (domain.Attempts, bool, error)
+	// CancelAttempt takes the started attempt back, the claim goes on. first is the time of the
+	// first request that has really left, or zero.
+	CancelAttempt(ctx context.Context, claim Claim, first time.Time) error
 	// Requeue lets any worker take the message again after the wait.
 	Requeue(ctx context.Context, claim Claim, maybeAccepted bool, wait time.Duration) error
 	// FinishMessage stores the final status. The reason is empty for a sent message.
@@ -90,7 +106,16 @@ const (
 	OutcomeRejected
 	// OutcomeTemporary means the message was not accepted this time, but may be later.
 	OutcomeTemporary
+	// OutcomeThrottled means that the provider wants no requests on this channel for a while.
+	OutcomeThrottled
 )
+
+// Answer is the outcome of a request.
+type Answer struct {
+	Outcome Outcome
+	// RetryAfter is how long the channel must wait. It is only set for a throttled request.
+	RetryAfter time.Duration
+}
 
 // Delivery is a request to the message provider.
 type Delivery struct {
@@ -102,7 +127,7 @@ type Delivery struct {
 
 // Provider sends SMS and e-mail. The error only explains an outcome other than accepted.
 type Provider interface {
-	Send(ctx context.Context, delivery Delivery) (Outcome, error)
+	Send(ctx context.Context, delivery Delivery) (Answer, error)
 }
 
 // Sender sends single messages. It does not know which queue they come from.
@@ -115,27 +140,53 @@ func NewSender(outbox Outbox, provider Provider) *Sender {
 	return &Sender{outbox: outbox, provider: provider}
 }
 
-// Send makes at most one attempt to send the message and records the result.
+// Send waits for a slot, makes at most one attempt to send the message and records the result.
 // When ctx ends, a message whose request is not out yet goes back to the queue, any other is finished.
 func (s *Sender) Send(ctx context.Context, m QueuedMessage) error {
-	stopping := ctx.Err() != nil
+	stopping := ctx
 	ctx = context.WithoutCancel(ctx)
-	if stopping {
-		return s.outbox.Requeue(ctx, m.Claim, false, 0)
+	for stopping.Err() == nil {
+		slot, open, err := s.outbox.ReserveSlot(ctx, m.Template.Channel)
+		if err != nil {
+			return fmt.Errorf("reserve slot: %w", err)
+		}
+		if !open || !waitUntil(stopping, slot.Start) {
+			break
+		}
+		// A crash may have cut off the last allowed attempt, and the time may run out while waiting.
+		if m.Attempts.UsedUp() || m.Attempts.Expired(time.Now()) {
+			return s.giveUp(ctx, m.Claim, m.Attempts)
+		}
+		attempts, allowed, err := s.outbox.StartAttempt(ctx, m.Claim)
+		if err != nil {
+			return fmt.Errorf("start attempt: %w", err)
+		}
+		if !allowed {
+			return nil
+		}
+		if time.Now().Before(slot.End) {
+			return s.attempt(ctx, m, attempts)
+		}
+		// Leaving late could break the rate limit, so the message needs a new slot.
+		if err := s.outbox.CancelAttempt(ctx, m.Claim, m.Attempts.First); err != nil {
+			return fmt.Errorf("cancel attempt: %w", err)
+		}
 	}
-	// A crash may have cut off the last allowed attempt.
-	if m.Attempts.UsedUp() || m.Attempts.Expired(time.Now()) {
-		return s.giveUp(ctx, m.Claim, m.Attempts)
-	}
+	return s.outbox.Requeue(ctx, m.Claim, false, 0)
+}
 
-	attempts, allowed, err := s.outbox.StartAttempt(ctx, m.Claim)
-	if err != nil {
-		return fmt.Errorf("start attempt: %w", err)
+// waitUntil reports false if ctx ends first.
+func waitUntil(ctx context.Context, at time.Time) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(time.Until(at)):
+		return true
 	}
-	if !allowed {
-		return nil
-	}
-	outcome, err := s.provider.Send(ctx, Delivery{
+}
+
+func (s *Sender) attempt(ctx context.Context, m QueuedMessage, attempts domain.Attempts) error {
+	answer, err := s.provider.Send(ctx, Delivery{
 		Key:     m.ID,
 		Address: m.Address,
 		Message: m.Template.Personalize(m.FirstName, m.Salutation),
@@ -143,26 +194,34 @@ func (s *Sender) Send(ctx context.Context, m QueuedMessage) error {
 	if err != nil {
 		slog.Warn("message was not accepted", "message", m.ID, "attempt", attempts.Count, "error", err)
 	}
-	if err := s.record(ctx, m.Claim, attempts, outcome); err != nil {
+	if err := s.record(ctx, m, attempts, answer); err != nil {
 		return fmt.Errorf("save result: %w", err)
 	}
 	return nil
 }
 
-func (s *Sender) record(ctx context.Context, claim Claim, attempts domain.Attempts, outcome Outcome) error {
-	switch outcome {
+func (s *Sender) record(ctx context.Context, m QueuedMessage, attempts domain.Attempts, answer Answer) error {
+	switch answer.Outcome {
 	case OutcomeAccepted:
-		return s.outbox.FinishMessage(ctx, claim, Sent, "")
+		return s.outbox.FinishMessage(ctx, m.Claim, Sent, "")
 	case OutcomeRejected:
-		return s.outbox.FinishMessage(ctx, claim, SendFailed, ReasonRejected)
+		return s.outbox.FinishMessage(ctx, m.Claim, SendFailed, ReasonRejected)
+	case OutcomeThrottled:
+		if err := s.outbox.PauseChannel(ctx, m.Template.Channel, answer.RetryAfter); err != nil {
+			return err
+		}
+		if err := s.outbox.CancelAttempt(ctx, m.Claim, attempts.First); err != nil {
+			return err
+		}
+		return s.outbox.Requeue(ctx, m.Claim, false, 0)
 	case OutcomeUnknown:
 		attempts.MaybeAccepted = true
 	}
 	wait := attempts.RetryWait(rand.Float64())
 	if attempts.UsedUp() || attempts.Expired(time.Now().Add(wait)) {
-		return s.giveUp(ctx, claim, attempts)
+		return s.giveUp(ctx, m.Claim, attempts)
 	}
-	return s.outbox.Requeue(ctx, claim, attempts.MaybeAccepted, wait)
+	return s.outbox.Requeue(ctx, m.Claim, attempts.MaybeAccepted, wait)
 }
 
 // giveUp ends a message that must not be tried again.
