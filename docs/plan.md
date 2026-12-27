@@ -28,7 +28,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 
 ## Parçalar
 
-### [ ] 1. İskelet ve seed
+### [x] 1. İskelet ve seed
 
 - **Yazılacak:** Compose, `setup` (tablolar ve 5.000 kullanıcı), `api` ve health uçları, boş `web` sayfası, test ortamı, `Makefile` (mimari 1, 4, 13)
 - **Karşıladığı:** SIS-1, 3, 5, 6; GON-3; TKP-5; K-005, 007, 019, 032, 046

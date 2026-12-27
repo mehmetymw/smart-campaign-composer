@@ -5,10 +5,11 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 - [Gereksinimler](docs/requirements.md)
 - [Mimari](docs/architecture.md)
 - [Kararlar ve nedenleri](DECISIONS.md)
+- [Kod yazma planı](docs/plan.md)
 
 ## Kullanım
 
-> Kod henüz yazılmadı. Buradaki komutlar tasarımdır, ilgili parça yazılınca denenip kesinleşecek.
+> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, seed, health check ve `make test` çalışıyor. Kampanya ekranı, gerçek LLM, `make eval`, izni geri çekme ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 
@@ -33,7 +34,7 @@ docker compose down -v
 | `make test` | `docker compose -f compose.test.yaml run --rm --build test` |
 | `make eval` | `docker compose -f compose.test.yaml run --rm --build eval` |
 
-`make test` API key istemez. `make eval` key ister ve ücretlidir.
+`make test` API key istemez. Testler ayrı bir veritabanı kullanır, demo verisine dokunmaz. Test veritabanı arkada açık kalır, kapatmak için `docker compose -f compose.test.yaml down` yazın. `make eval` key ister ve ücretlidir.
 
 ### Onaydan sonra izni geri çekme
 
@@ -52,6 +53,11 @@ Mesajlar hızlı gittiği için önce worker'ı durdurun:
 5. `docker compose start worker`
 
 Dashboard'da o mesaj "izin olmadığı için atlandı" olarak görünür, provider'a gitmez.
+
+### Health check
+
+- `http://localhost:8081/health/live`: API süreci ayakta mı
+- `http://localhost:8081/health/ready`: API veritabanına erişebiliyor mu
 
 ### Metrics
 
