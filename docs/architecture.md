@@ -1,0 +1,250 @@
+# Mimari
+
+Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirements.md](requirements.md), kararların nedenleri [DECISIONS.md](../DECISIONS.md) içindedir.
+
+## 1. Süreçler
+
+| Servis | İşi |
+|---|---|
+| `web` | Vue arayüzünü sunar, `/api` isteklerini API'ye iletir |
+| `api` | HTTP API, LLM çağrıları, içerik akışı, onay |
+| `worker` | Kuyruktan mesaj alır ve gönderir. Sayısı artırılabilir |
+| `mockprovider` | SMS ve e-posta gönderimini taklit eder |
+| `db` | PostgreSQL. Uygulamanın ve mock provider'ın veritabanları ayrıdır |
+| `setup` | Migration ve seed'i çalıştırıp biter |
+
+`api`, `worker`, `mockprovider` ve `setup` aynı Go modülünden çıkar. API ile worker yalnızca veritabanı üzerinden haberleşir (K-032).
+
+## 2. Paketler
+
+| Paket | İşi | Import edebildiği iç paketler |
+|---|---|---|
+| `domain` | Kural doğrulama ve açıklama, içerik ve oran denetimi, kişiselleştirme, yeniden deneme kararı | Yok |
+| `app` | Akışlar ve interface'ler: veritabanı, LLM, mesaj provider'ı | `domain` |
+| `postgres` | Sorgular, kuralın SQL'e çevrilmesi, kuyruktan iş alma | `app`, `domain` |
+| `llm` | Anthropic ve mock LLM | `app`, `domain` |
+| `provider` | Mesaj provider'ının HTTP istemcisi | `app`, `domain` |
+| `httpapi` | API uçları ve SSE | `app`, `domain` |
+| `mockprovider` | Mock provider sürecinin kodu | Yok |
+
+- `domain` saf fonksiyonlardan oluşur, saati bile parametreyle alır.
+- Parçalar `main`'de birbirine bağlanır (K-030).
+- Veritabanı interface'inin fonksiyonları iş adımlarıdır: kampanyayı onayla, mesaj al, denemeyi başlat, sonucu yaz gibi.
+- Worker döngüsü mesajı alır ve `app`'teki "tek mesajı gönder" fonksiyonuna verir. Bu fonksiyon mesajın nereden geldiğini bilmez (K-001).
+
+## 3. Segment kuralı
+
+LLM'in ürettiği kural düz bir kriter listesidir (K-033):
+
+```json
+{
+  "audience": "filtered",
+  "criteria": [
+    {"type": "city", "op": "in", "values": ["İstanbul"]},
+    {"type": "cart_add", "op": "did", "last": {"value": 30, "unit": "day"}},
+    {"type": "purchase", "op": "did_not", "last": {"value": 30, "unit": "day"}}
+  ],
+  "channels": null,
+  "unsupported": []
+}
+```
+
+| Kriter | Operatör | Değer |
+|---|---|---|
+| `city` | `in`, `not_in` | 81 ilden bir veya birkaçı |
+| `cart_add`, `purchase` | `did`, `did_not` | İsteğe bağlı süre |
+| `signup` | `did`, `did_not` | Süre |
+| `total_spend` | `gt`, `gte`, `lt`, `lte` | TL tutarı, isteğe bağlı süre |
+
+- **Birleşme:** Kriterler "ve" ile birleşir, aynı tür birden fazla kez geçebilir. Tek istisna `city in`: birden fazlası geçersizdir, şehirler tek listede durur.
+- **Kitle:** `audience` üç değerden biridir:
+  - `filtered`: En az bir kriter ister.
+  - `all`: Açıkça herkes istenmiştir. Kriterle birlikte gelirse kural geçersizdir.
+  - `unspecified`: İstekte kitle hiç yazmamıştır. Kriterle birlikte gelirse kural geçersizdir, tek başına gelirse akış durur.
+- **Kanal:** `channels: null`, istekte kanal yazmadığı anlamına gelir. Backend iki kanalı da seçer.
+- **Karşılanamayan istek:** `unsupported` listesinde istekten alınan parça ve neden kodu bulunur. Liste doluysa akış durur, Türkçe mesajı backend üretir. İstekteki tek kriter desteklenmiyorsa `criteria` boş kalır, bu durumda kural geçersiz sayılmaz.
+- **Durma ve hata farkı:** `unsupported` ve `unspecified` kampanyayı `stopped` yapar, çünkü sorun istektedir. Geçersiz kural LLM'in hatasıdır, önce düzeltme istenir (bölüm 6).
+- **Süre:** Birimler gün, hafta (7 gün), ay (30 gün) ve yıldır (365 gün). Güne backend çevirir.
+- **Açıklama:** Her kriterin süresini yazar, süre yoksa "tüm zamanlar" der. Harcamada `lt` ve `lte` için, o sürede hiç alışveriş yapmayanların da dahil olduğunu yazar.
+
+**SQL:** Her kriter türünün `postgres` paketinde sabit bir SQL parçası vardır, değerler yalnızca parametre olarak girer. Önizleme sayıları ve onaydaki kitle aynı sorgu üreticisinden çıkar. Bir hesaplamadaki bütün kriterler aynı "şimdi" değerini kullanır.
+
+## 4. Veri modeli
+
+| Tablo | Önemli alanlar |
+|---|---|
+| `users` | ad, telefon, e-posta, şehir, kayıt tarihi, SMS izni, e-posta izni |
+| `cart_events` | kullanıcı, zaman |
+| `orders` | kullanıcı, tutar (kuruş), zaman |
+| `campaigns` | istek metni, kural, seçili kanallar, hitap, önizleme sayıları, durum, sürüm, hazırlık numarası ve bitiş zamanı, içeriği üreten LLM |
+| `campaign_contents` | kampanya, kanal, konu, gövde, elle düzenlendi mi |
+| `messages` | kampanya, kullanıcı, kanal, ad ve adres kopyası, durum, neden, son durum zamanı, deneme bilgisi |
+| `send_slots` | kanal, sıradaki çıkış zamanı, duraklatma bitişi |
+
+- Yalnızca ad ve şehir boş olabilir. Telefon `+90...` biçiminde, e-posta küçük harfle saklanır, benzersizlik buna göre çalışır.
+- `messages` hem sabitlenmiş kitledir hem kuyruktur. (kampanya, kullanıcı, kanal) benzersizdir (K-034).
+- Kampanya ve mesaj kimlikleri UUID'dir.
+- Son metin saklanmaz, gönderirken şablon ve kopyalanan addan üretilir. İkisi de onaydan sonra değişmediği için her denemede aynı metin çıkar.
+- Dashboard sayıları `messages`'tan hesaplanır, ayrı sayaç yoktur.
+
+## 5. Kampanya durumları
+
+| Durum | Anlamı | Sonrası |
+|---|---|---|
+| `preparing` | LLM kuralı ve içeriği üretiyor | `draft`, `stopped`, `failed` |
+| `stopped` | Karşılanamayan istek veya belirtilmemiş kitle | Son |
+| `failed` | LLM hatası, geçersiz kural veya süre aşımı | "Yeniden dene" ile `preparing` |
+| `draft` | Önizleme, düzenleme, onay | `approved`, "Yeniden üret" ile `preparing` |
+| `approved` | Mesajlar kuyrukta veya bitti | Son |
+
+"Gönderiliyor", "tamamlandı" ve "onaylanabilir mi" saklanmaz, her seferinde hesaplanır.
+
+İstek metni değişmez, isteği yeniden yazmak yeni kampanya oluşturur. Sürüm numarası içerik, hitap, kanal veya kişi sayıları değiştiğinde artar. Düzenleme ve onay istekleri bu numarayı taşır, eskiyse reddedilir. Eski sürümler saklanmaz (K-035).
+
+## 6. Hazırlık ve LLM
+
+1. **Kural çağrısı:** Çıktı JSON şemasına bağlıdır, backend yine de baştan doğrular. Geçerliyse kitle gösterilir.
+2. **İçerik çağrısı:** Kendiliğinden başlar. SMS, e-posta ve hitap tek çağrıda, etiketlerle ayrılmış düz metin olarak üretilir ve ekrana akar. Etiketler ekrana gönderilmez (K-042).
+
+**Yanıtın okunması**
+
+- Önce `stop_reason` kontrol edilir. Yanıt reddedildiyse veya yarıda kesildiyse çıktı kullanılmaz ve kampanya `failed` olur.
+- `schema_enforcement_failed` gelirse çıktı atılır, istek bir kez daha gönderilir. Bu, aşağıdaki düzeltme hakkından düşmez.
+- Çıktı doğrulamadan geçmezse hata eklenerek bir kez düzeltme istenir.
+- Kural yine geçersizse kampanya `failed` olur. İçerik yine geçersizse taslak engelli açılır, pazarlamacı elle düzeltir veya yeniden ürettirir (K-043).
+- Bağlantı hatası, 429 ve 5xx için yalnızca SDK'nın kendi tekrarları kullanılır.
+
+**Süre:** Hazırlığın toplam süresi 3 dakikadır. Süre dolunca LLM isteği iptal edilir. API çökerse kampanyayı veritabanındaki bitiş zamanı kurtarır: API açılışta ve düzenli aralıklarla süresi geçenleri `failed` yapar. Her hazırlık yeni numara alır, eski bir hazırlık sonucunu yazamaz.
+
+**Model:** Varsayılan `claude-opus-5-6`, ortam değişkeniyle değişir. Effort kodda açıkça yazılır, iki çağrıda da `medium` ile başlar.
+
+**Güvenlik:** İstek metni ayrılmış veri olarak gönderilir ve en fazla 2.000 karakterdir. LLM'in aracı, veritabanı erişimi ve kullanıcı verisi yoktur.
+
+## 7. Onay
+
+Tek transaction'dır:
+
+1. Kampanya satırı kilitlenir.
+2. Aynı sürüm zaten onaylanmışsa kampanyanın durumu döner. Sürüm eskiyse veya kampanya taslak değilse onay reddedilir.
+3. İçerik, kanallar ve kabul edilen uyarılar kontrol edilir. Kuralları `app` bir kontrol fonksiyonu olarak verir, `postgres` yalnızca çağırır.
+4. Savepoint alınır, kitle o anki saatle hesaplanıp mesaj satırları tek SQL komutuyla yazılır. Sayılar yazılan satırlardan çıkarılır.
+5. Sayılar önizlemeyle aynıysa kampanya `approved` olur. Farklıysa veya kimse yoksa savepoint'e dönülür, yeni sayılar ve yeni sürüm aynı transaction'da yazılır. Kilit hiç bırakılmaz.
+
+**Onayı engelleyenler:** hiç kanal seçilmemesi, kimsenin mesaj alamaması, seçili bir kanalın içeriğinin geçersiz olması, kabul edilmemiş uyarı (K-036, K-037).
+
+## 8. Kuyruk ve gönderim
+
+**Mesaj durumları:** `pending` ve `sending` ara durumdur. `sent`, `failed`, `skipped` ve `uncertain` son durumdur. Son üçünde neden de yazılır.
+
+`maybe_accepted`, sonucu belirsiz bir deneme olduğunu gösterir ve silinmez.
+
+### Bir mesajın yolu
+
+1. **Alma:** Worker `FOR UPDATE SKIP LOCKED` ile küçük bir grup alır, 60 saniyeliğine sahiplenir ve transaction'ı kapatır. Her alışta yeni bir sahiplik numarası üretilir, sonraki bütün yazmalar bu numarayı kontrol eder.
+2. **Sıra:** Kanalın sıradaki çıkış zamanı alınır ve beklenir (bölüm 9).
+3. **Deneme başlangıcı:** Tek SQL komutu sahipliği, izni ve kanalın durmadığını kontrol eder. Deneme sayısını artırır, "istek çıkıyor" diye işaretler ve sahiplenme süresini yeniler.
+4. **İstek:** Açık transaction olmadan gönderilir. HTTP zaman aşımı 10 saniyedir.
+5. **Sonuç:** Sahiplik sürüyorsa yazılır.
+
+- **İzin yoksa** mesaj `skipped` olur, `maybe_accepted` işaretliyse `uncertain` olur.
+- **Kanal durmuşsa** mesaj sıraya geri bırakılır.
+- **Worker çökerse** süresi dolan mesajı başka bir worker alır. "İstek çıkıyor" işareti varsa `maybe_accepted` işaretlenir. Yarım kalan deneme sayılır.
+- **Worker kapanırken** yeni mesaj almaz, isteği çıkmış olanları bitirir, çıkmamış olanları sıraya geri bırakır. Compose'daki kapanma süresi HTTP zaman aşımından uzundur.
+
+### Çift gönderimi önleme
+
+- Idempotency key, mesajın UUID'sidir ve bütün denemelerde aynıdır.
+- Mock provider kabulü ve kalıcı reddi key ile kendi veritabanında saklar. Geçici hataları saklamaz.
+- Aynı key aynı anda iki kez gelirse mesaj bir kez kabul edilir. Aynı key farklı içerikle gelirse hata döner.
+- Sözleşme, key'in 24 saat saklandığını varsayar. Bu yüzden hiçbir mesaj ilk isteğinden 23 saat sonra denenmez (K-039).
+
+## 9. Hız sınırı ve yeniden deneme
+
+**Hız:** Her kanalın `send_slots` tablosunda tek satırı vardır. Worker her istekten önce bu satırı ilerletip çıkış zamanını alır, bekleme süresini veritabanı söyler. Saniyede 90 sıra verilir. Sırasını 50 ms'den fazla kaçıran istek gönderilmez, deneme sayılmaz ve yeni sıra alır.
+
+Çıkış gecikmesi ve ağ farkı toplam 100 ms'yi aşmadıkça bir saniyelik pencereye en fazla 1,1 saniyelik sıra, yani 100 istek girer (K-040).
+
+| Sonuç | Ne zaman | Ne yapılır |
+|---|---|---|
+| Kabul | 2xx | `sent` |
+| Kalıcı ret | 429 dışındaki 4xx | `failed` |
+| Bekle | 429 | Kanal durur, deneme sayılmaz |
+| Geçici | Bağlantı hiç kurulamadı, 500, 503 | Yeniden denenir |
+| Belirsiz | Zaman aşımı, kopan bağlantı, okunamayan yanıt, diğer 5xx | `maybe_accepted` işaretlenir, yeniden denenir |
+
+- **Deneme:** En fazla 8. Aradaki beklemeler 1, 2, 4, 8, 16, 32 ve 60 saniyedir, biraz rastgelelik eklenir.
+- **Bitiş:** Denemeler veya 23 saat dolunca `maybe_accepted` işaretliyse `uncertain`, değilse `failed` olur. 23 saat, 429 alsa bile ilk istekle başlar. Hiç isteği çıkmamış mesaj için süre işlemez.
+- **429:** Bütün kanalı durdurur. Sırasını almış ama çıkmamış istekler de bekler.
+- **`Retry-After`:** Saniye veya HTTP tarihi olabilir, tarih yanıtın `Date` başlığına göre hesaplanır. Değer yoksa, bozuksa veya geçmişteyse kanal 1 saniye durur. 1 saatten uzun değer 1 saat sayılır (K-041).
+
+## 10. Canlı takip
+
+**İçerik (SSE):** Üretilen metin API'nin belleğinde tutulur. Bağlanan tarayıcıya önce o ana kadarki metnin tamamı gider ve ekrandakinin yerine geçer, sonra devamı akar. Üretim bittiyse bitti bilgisi gelir. LLM düşünürken bağlantı düzenli boş sinyalle açık tutulur. Düzeltme başlarsa ekrandaki metin temizlenir. Akış bitince arayüz kampanyayı API'den yeniden okur.
+
+`web` sunucusu bu akışı biriktirmeden ve sıkıştırmadan iletir, yoksa metin ekrana parça parça değil topluca gelirdi. Bağlantı zaman aşımı, boş sinyalin aralığından uzundur.
+
+**Dashboard:** Sayıları saniyede bir okur, önceki yanıt gelmeden yenisini istemez, bütün mesajlar son duruma gelince durur. Kanal başına durum sayılarını, nedenleri ve kanal durmuşsa kalan süreyi gösterir (K-044).
+
+## 11. API
+
+| Uç | İşi |
+|---|---|
+| `POST /api/campaigns` | İstekten kampanya oluşturur |
+| `GET /api/campaigns`, `GET /api/campaigns/{id}` | Liste ve ayrıntı, engeller ve uyarılarla |
+| `GET /api/campaigns/{id}/stream` | İçerik akışı (SSE) |
+| `PATCH /api/campaigns/{id}` | İçerik, hitap veya kanal değiştirir |
+| `POST /api/campaigns/{id}/prepare` | Yeniden dene veya yeniden üret |
+| `POST /api/campaigns/{id}/approve` | Sürüm ve kabul edilen uyarılarla onaylar |
+| `GET /api/campaigns/{id}/stats` | Dashboard sayıları |
+| `DELETE /api/users/{id}/consents/{channel}` | İzni geri çeker, tekrarı zararsızdır |
+| `GET /api/config` | Mock modu ve hazır örnek istekler |
+
+## 12. İzleme
+
+| Nerede | Ne verir | Kaynağı |
+|---|---|---|
+| API `/metrics` | Kuyruk derinliği, en eski bekleyen mesajın yaşı, sonuçlara göre mesaj sayısı | Veritabanı |
+| API `/metrics` | LLM çağrı süresi, hata sayısı, token kullanımı | API'nin belleği |
+| Worker `/metrics` | Yeniden deneme sayısı, 429 sayısı, provider yanıt süresi | Worker'ın belleği |
+
+- Format Prometheus'tur. Kampanya kimliği ve kişisel veri bulunmaz.
+- Mesajın yaşı, gönderilebilir olduğu andan itibaren sayılır. Worker durunca artar, ama kanal 429 yüzünden durunca da artar.
+- Worker'ın sabit dış portu yoktur, birden fazla worker çalışırken portlar çakışmaz.
+- API ve worker'da `/health/live` sürecin ayakta olduğunu, `/health/ready` veritabanına 1 saniye içinde erişebildiğini bildirir.
+- Loglar JSON'dur. Ad, telefon, e-posta ve istek metni yazılmaz (K-045).
+
+## 13. Seed ve mock'lar
+
+**Seed:** Yalnızca `users` tablosu boşsa ve tek transaction'da çalışır, yarım veri bırakmaz. Her kurulumda aynı 5.000 kullanıcı oluşur, tarihler kurulum anına göre hesaplanır. Dörtte biri İstanbul'dadır. İzinler: %70 iki kanal, %10 yalnızca SMS, %10 yalnızca e-posta, %10 hiçbiri. Telefonlar uydurma, e-postalar `example.com` altındadır.
+
+Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içinde HTML veya `{{first_name}}` geçen ad, boş şehir, provider'ın geçersiz saydığı birkaç numara, 20 gün önce sipariş verip 5 gün önce sepete ekleyen kişi (K-046).
+
+**Mock LLM:** Yalnızca hazır örnek istekleri tanır, arayüz bunları liste olarak gösterir. Başka istekte durur ve bunun mock modunun sınırı olduğunu söyler. Örnekler: gereksinimlerin 1. bölümündeki istek, yalnızca SMS, herkes, "İstanbul hariç", desteklenmeyen kriter, ölçüsüz ifade, İngilizce istek, oransız istek, ilk çıktısı geçersiz olup düzeltilen istek (K-047).
+
+**Mock provider:** Varsayılan gecikme 50–300 ms, 5xx %3, kabulden sonra kopan bağlantı %1. 429, isteklere tek tek dağıtılmaz, tetiklenince kanal kısa bir süre hep 429 döner. Değerler ortam değişkeniyle değişir. Kabul ettiği mesajları ve isteklerin varış zamanlarını kaydeder.
+
+## 14. Testler
+
+| Tür | Neyi test eder |
+|---|---|
+| Domain | Kural, içerik, oran, yeniden deneme kararları |
+| PostgreSQL | Segment sorguları, onay, kuyruk, eşzamanlılık |
+| Worker ve mock provider | Kopan bağlantı, 429, hız sınırı, istek ortasında öldürülen worker |
+| LLM istemcisi | Sahte HTTP sunucusuyla `stop_reason`, yarıda kesilme, hata |
+| Uçtan uca | Mock LLM ile istekten son duruma API akışı |
+| Arayüz | Akış, yeniden bağlanma, eski sürüm uyarısı |
+
+- Testler ayrı bir Compose dosyası ve ayrı bir veritabanı kullanır, demo verisine dokunmaz.
+- Çift gönderim testi tekrarı key'e göre değil, kampanya ve adrese göre arar. Yoksa worker'ın iki farklı key üretmesi fark edilmezdi.
+- Hız sınırı testi birden fazla worker'la çalışır ve provider'daki varış zamanlarına bakar.
+- Bekleme süreleri testte kısaltılabilir. Tarayıcıyla uçtan uca test yazılmaz.
+
+## 15. Eval
+
+Yaklaşık 30 vaka, her biri 3 kez çalışır. Ücretlidir ve `make test`'e girmez.
+
+- **Kural:** Beklenen kuralla aynıysa geçer, kriter sırası önemsizdir. Aynı değilse iki kural seed verisinde çalıştırılır. Aynı kullanıcılar seçiliyorsa vaka geçer ama raporda "farklı kural, aynı kitle" olarak ayrıca görünür. İki kitle de boşsa bu yolla geçmez.
+- **Kanal:** Birebir karşılaştırılır.
+- **İçerik:** Uzunluk, oran ve değişkenleri kod, dili ayrı bir LLM çağrısı denetler. Ton puanlanmaz, çıktılar rapordan okunur.
+- **Eşik:** Desteklenmeyen kriter, ölçüsüz ifade ve prompt injection vakaları her çalışmada geçmelidir. Diğerlerinde en az %90.
+- **Rapor:** Kategori başına sonuç, düzeltmesiz geçme oranı, token kullanımı, model ve effort (K-048).
