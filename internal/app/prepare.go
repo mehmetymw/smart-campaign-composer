@@ -100,7 +100,7 @@ func (c *Campaigns) generate(ctx context.Context, id, request string) error {
 		return &preparationError{status: Stopped, reason: ReasonMockLimit, err: err}
 	}
 	if err != nil {
-		return &preparationError{status: Failed, reason: ReasonLLMError, err: err}
+		return llmError(err)
 	}
 	rule, err := domain.ParseRule(raw)
 	if err != nil {
@@ -116,12 +116,24 @@ func (c *Campaigns) generate(ctx context.Context, id, request string) error {
 	channels := rule.SelectedChannels()
 	content, err := c.llm.GenerateContent(ctx, request, channels)
 	if err != nil {
-		return &preparationError{status: Failed, reason: ReasonLLMError, err: err}
+		return llmError(err)
 	}
 	if err := checkChannels(content, channels); err != nil {
 		return &preparationError{status: Failed, reason: ReasonInvalidContent, err: err}
 	}
 	return c.store.SaveContent(ctx, id, content)
+}
+
+// llmError says why a call to the LLM brought no usable answer.
+func llmError(err error) error {
+	reason := ReasonLLMError
+	switch {
+	case errors.Is(err, ErrLLMRefused):
+		reason = ReasonLLMRefused
+	case errors.Is(err, ErrContentFormat):
+		reason = ReasonInvalidContent
+	}
+	return &preparationError{status: Failed, reason: reason, err: err}
 }
 
 // checkFulfillable stops the campaign if a part of the request would be ignored or guessed.

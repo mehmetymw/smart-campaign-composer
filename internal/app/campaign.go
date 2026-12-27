@@ -29,6 +29,7 @@ const (
 	ReasonUnsupported    Reason = "unsupported"
 	ReasonNoAudience     Reason = "no_audience"
 	ReasonLLMError       Reason = "llm_error"
+	ReasonLLMRefused     Reason = "llm_refused"
 	ReasonInvalidRule    Reason = "invalid_rule"
 	ReasonInvalidContent Reason = "invalid_content"
 	ReasonInternal       Reason = "internal"
@@ -81,6 +82,10 @@ var (
 	ErrRequestTooLong = errors.New("campaign request is too long")
 	// ErrUnknownExample means the mock LLM only knows its own example requests.
 	ErrUnknownExample = errors.New("not one of the mock examples")
+	// ErrLLMRefused means the LLM declined the request, so sending it again does not help.
+	ErrLLMRefused = errors.New("the LLM refused the request")
+	// ErrContentFormat means the LLM answered, but its messages cannot be read.
+	ErrContentFormat = errors.New("the content is not in the expected format")
 )
 
 // Store is the database. Each method is one step of the campaign.
@@ -111,7 +116,8 @@ type LLM interface {
 	Name() string
 	// Examples returns the only requests a mock understands, or nil for a real LLM.
 	Examples() []string
-	// GenerateRule returns the rule as JSON.
+	// GenerateRule returns the rule as JSON. Both calls may return ErrLLMRefused.
 	GenerateRule(ctx context.Context, request string) ([]byte, error)
+	// GenerateContent returns ErrContentFormat if the answer cannot be read.
 	GenerateContent(ctx context.Context, request string, channels []domain.Channel) (domain.Content, error)
 }

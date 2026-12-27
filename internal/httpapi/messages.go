@@ -30,7 +30,8 @@ var reasonMessages = map[app.Reason]string{
 	app.ReasonMockLimit:      "Mock LLM yalnızca örnek istekleri tanır. Başka bir istek için API key gerekir.",
 	app.ReasonUnsupported:    "İsteğin bazı kısımları karşılanamıyor. İsteği değiştirip yeniden yazın.",
 	app.ReasonNoAudience:     "Kampanyanın kime gideceği yazmıyor. İsteği kitleyi belirterek yeniden yazın. Herkese gidecekse bunu açıkça yazın.",
-	app.ReasonLLMError:       "LLM yanıt vermedi.",
+	app.ReasonLLMError:       "LLM'den kullanılabilir bir yanıt alınamadı. Biraz sonra yeniden deneyin.",
+	app.ReasonLLMRefused:     "LLM bu isteği yanıtlamayı reddetti. İsteği değiştirip yeniden yazın.",
 	app.ReasonInvalidRule:    "LLM geçerli bir kitle kuralı üretemedi.",
 	app.ReasonInvalidContent: "LLM geçerli bir içerik üretemedi.",
 	app.ReasonInternal:       messageInternalError,
@@ -45,8 +46,8 @@ var unsupportedMessages = map[domain.UnsupportedReason]string{
 	domain.UnsupportedCurrency:  "Tutar yalnızca TL olabilir.",
 	domain.UnsupportedEither:    "Koşullar \"veya\" ile birleştirilemez. \"Veya\" yalnızca şehirler arasında kullanılabilir.",
 	domain.UnsupportedChannel:   "Bu kanal desteklenmiyor. Yalnızca SMS ve e-posta gönderilebilir.",
-}
 	domain.UnsupportedSchedule:  "İleri tarihli veya tekrarlanan gönderim desteklenmiyor. Mesajlar onaydan hemen sonra gider.",
+}
 
 // blockerMessages say why a draft cannot be approved.
 var blockerMessages = map[app.Blocker]string{
