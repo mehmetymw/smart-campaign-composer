@@ -30,6 +30,8 @@ small, .muted { color: var(--muted); }
 
 .notice, .error { padding: 0.6rem 0.8rem; border-radius: 6px; }
 .notice { background: #fff4d6; }
+.notice > p { margin: 0; }
+.notice > ul { margin: 0.4rem 0 0; padding-left: 1.2rem; }
 .error { background: #fde4e4; }
 .status { margin: 0; font-weight: 600; color: var(--accent); }
 blockquote { margin: 0.5rem 0; padding-left: 0.8rem; border-left: 3px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }

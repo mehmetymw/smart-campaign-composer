@@ -31,6 +31,8 @@ export interface Stats {
 
 export interface Campaign extends CampaignSummary {
   message?: string
+  /** Parts of the request that stopped the campaign. */
+  unsupported: { text: string; message: string }[]
   version: number
   blockers: string[]
   preview: {

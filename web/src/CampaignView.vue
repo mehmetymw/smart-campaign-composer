@@ -62,11 +62,18 @@ onUnmounted(() => {
   <article v-if="campaign">
     <p class="status">{{ statusLabels[campaign.status] }}</p>
     <blockquote>{{ campaign.request }}</blockquote>
-    <p v-if="campaign.message" class="notice">{{ campaign.message }}</p>
+    <div v-if="campaign.message" class="notice">
+      <p>{{ campaign.message }}</p>
+      <ul v-if="campaign.unsupported.length > 0">
+        <li v-for="(part, i) in campaign.unsupported" :key="i">
+          <strong>{{ part.text }}</strong>: {{ part.message }}
+        </li>
+      </ul>
+    </div>
 
     <section v-if="campaign.preview">
       <h2>Kitle</h2>
-      <p>Bu koşulların hepsini sağlayanlar:</p>
+      <p v-if="campaign.preview.description.length > 1">Bu koşulların hepsini sağlayanlar:</p>
       <ul class="rule">
         <li v-for="line in campaign.preview.description" :key="line">{{ line }}</li>
       </ul>
@@ -75,6 +82,7 @@ onUnmounted(() => {
         <div><dt>SMS alacak</dt><dd>{{ campaign.preview.audience.sms }}</dd></div>
         <div><dt>E-posta alacak</dt><dd>{{ campaign.preview.audience.email }}</dd></div>
       </dl>
+      <p>Kanal: {{ campaign.preview.channels.map((c) => channelLabels[c]).join(' ve ') }}</p>
       <p class="muted">Seçili kanallardan hiçbirine izni olmayanlar sayılmaz.</p>
     </section>
 

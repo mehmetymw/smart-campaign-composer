@@ -1,6 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Campaign, Config, Stats } from './api'
+import type { Campaign, Channel, Config, Stats } from './api'
 import App from './App.vue'
 
 const example = 'Örnek istek: %30 indirim'
@@ -11,6 +11,7 @@ const draft: Campaign = {
   created_at: '2026-01-15T09:30:00Z',
   request: example,
   status: 'draft',
+  unsupported: [],
   version: 1,
   blockers: [],
   preview: {
@@ -169,6 +170,44 @@ test('shows HTML from the LLM as text', async () => {
   const page = await open('#/campaigns/c1')
   expect(page.text().split(html)).toHaveLength(4) // salutation, subject and body
   expect(page.find('img').exists()).toBe(false)
+})
+
+// KIT-6, LLM-4
+test('a stopped campaign shows every unsupported part with its explanation, as text', async () => {
+  const html = '<img src="x" onerror="alert(1)">'
+  const unsupported = [
+    { text: '30 yaşından küçük', message: 'Bu kriter desteklenmiyor.' },
+    { text: html, message: 'Bu kanal desteklenmiyor.' },
+  ]
+  server.campaign = { ...preparing, status: 'stopped', message: 'İstek karşılanamıyor.', unsupported }
+  const page = await open('#/campaigns/c1')
+  const text = page.find('main').text()
+  expect(text).toContain('İstek karşılanamıyor.')
+  for (const part of unsupported) {
+    expect(text).toContain(part.text)
+    expect(text).toContain(part.message)
+  }
+  expect(page.find('img').exists()).toBe(false)
+  expect(page.find('main button').exists()).toBe(false)
+})
+
+// KIT-7
+test('a campaign without an audience shows why it stopped', async () => {
+  server.campaign = { ...preparing, status: 'stopped', message: 'Kampanyanın kime gideceği yazmıyor.' }
+  expect((await open('#/campaigns/c1')).find('main').text()).toContain('Kampanyanın kime gideceği yazmıyor.')
+})
+
+// KAN-1
+test.each<{ channels: Channel[]; shown: string[]; hidden: string[] }>([
+  { channels: ['sms'], shown: ['SMS'], hidden: ['E-posta'] },
+  { channels: ['email'], shown: ['E-posta'], hidden: ['SMS'] },
+  { channels: ['sms', 'email'], shown: ['SMS', 'E-posta'], hidden: [] },
+])('shows the selected channels: $channels', async ({ channels, shown, hidden }) => {
+  server.campaign = { ...draft, preview: { ...draft.preview!, channels } }
+  const page = await open('#/campaigns/c1')
+  const line = page.findAll('main p').map((p) => p.text()).find((text) => text.startsWith('Kanal'))
+  for (const label of shown) expect(line).toContain(label)
+  for (const label of hidden) expect(line).not.toContain(label)
 })
 
 // LLM-2
