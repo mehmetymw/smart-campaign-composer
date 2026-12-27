@@ -59,7 +59,10 @@ func TestExampleRequestBecomesDraft(t *testing.T) {
 		}
 	}
 	if !slices.Equal(channels, []string{"sms", "email"}) {
-		t.Errorf("got content for %v, want both channels", channels)
+		t.Fatalf("got content for %v, want both channels", channels)
+	}
+	if sms, email := got.Content.Messages[0].MaxLength, got.Content.Messages[1].MaxLength; sms != 160 || email != 80 {
+		t.Errorf("got the limits %d for SMS and %d for e-mail, want 160 and 80 (ICR-1)", sms, email)
 	}
 }
 
@@ -82,7 +85,8 @@ func TestMockExamples(t *testing.T) {
 			(8, 'newBought',     'Bursa',    10),
 			(9, 'newInIstanbul', 'İstanbul', 10),
 			(10, 'newNoCity',    NULL,       10),
-			(11, 'refuses',      'Ankara',   10)
+			(11, 'refuses',      'Ankara',   10),
+			(12, 'spent600',     'İzmir',    500)
 		) AS u (id, name, city, joined)`)
 	api.exec(t, `INSERT INTO cart_events (user_id, occurred_at)
 		SELECT id, now() - interval '5 days' FROM users WHERE first_name IN ('cart', 'bought')`)
@@ -95,12 +99,15 @@ func TestMockExamples(t *testing.T) {
 			('spent999', 999, 10), ('spent999', 5000, 100),
 			('spentLongAgo', 499, 300), ('spentLongAgo', 5000, 400),
 			('spent500', 500, 300),
+			('spent600', 600, 170),
 			('newBought', 10, 5)
 		) AS o (name, tl, days) JOIN users u ON u.first_name = o.name`)
 
 	examples := map[string]struct {
 		channels []string
 		people   []string
+		// warns is true if the request has no percentage (ICR-7).
+		warns bool
 		// A stopped example has a reason instead of people.
 		reason      app.Reason
 		unsupported []domain.Unsupported
@@ -111,12 +118,15 @@ func TestMockExamples(t *testing.T) {
 		"Tüm kullanıcılara %10 indirim duyurusu gönder.": {
 			channels: []string{"sms", "email"}, people: []string{
 				"cart", "bought", "spent1000", "spent999", "spentLongAgo", "spent500",
-				"new", "newBought", "newInIstanbul", "newNoCity",
+				"new", "newBought", "newInIstanbul", "newNoCity", "spent600",
 			}},
 		"İstanbul hariç, son 2 haftada kayıt olmuş ve hiç alışveriş yapmamış kullanıcılara %20 hoş geldin indirimi gönder.": {
 			channels: []string{"sms", "email"}, people: []string{"new"}},
 		"Email a 25% discount to customers in Ankara or Izmir who spent less than 500 TL in the last year.": {
 			channels: []string{"email"}, people: []string{"spentLongAgo", "new"}},
+		"Son 6 ayda alışveriş yapmış İzmir'deki kullanıcılara yeni sezon ürünlerinin geldiğini duyur.": {
+			channels: []string{"sms", "email"}, people: []string{"spent600"},
+			warns: true},
 		"Ankara'da yaşayan 30 yaşından küçük kullanıcılara %20 indirim gönder.": {
 			reason:      app.ReasonUnsupported,
 			unsupported: []domain.Unsupported{{Text: "30 yaşından küçük", Reason: domain.UnsupportedCriterion}}},
@@ -153,7 +163,13 @@ func TestMockExamples(t *testing.T) {
 			if !slices.Equal(written, want.channels) {
 				t.Errorf("got content for %v, want %v", written, want.channels)
 			}
-			if status := api.approve(t, got.ID, got.Version, nil); status != http.StatusOK {
+			if len(got.Blockers) != 0 || (len(got.Warnings) > 0) != want.warns {
+				t.Errorf("got blockers %q and warnings %+v, want no blocker and a warning: %v", got.Blockers, got.Warnings, want.warns)
+			}
+			if want.warns {
+				api.refuseApproval(t, got.ID, got.Version)
+			}
+			if status := api.approveAccepting(t, got.ID, got.Version, got.warningIDs(), nil); status != http.StatusOK {
 				t.Fatalf("approve: got %d, want 200", status)
 			}
 			var messages, wantMessages []string
@@ -340,6 +356,9 @@ func TestUnknownCampaignIsNotFound(t *testing.T) {
 		if status := api.approve(t, id, 1, nil); status != http.StatusNotFound {
 			t.Errorf("approve %s: got %d, want 404", id, status)
 		}
+		if status := api.edit(t, id, change{"version": 1, "salutation": "Merhaba"}, nil); status != http.StatusNotFound {
+			t.Errorf("edit %s: got %d, want 404", id, status)
+		}
 	}
 }
 
@@ -406,6 +425,10 @@ type campaign struct {
 	Message  string   `json:"message"`
 	Version  int      `json:"version"`
 	Blockers []string `json:"blockers"`
+	Warnings []struct {
+		ID      string `json:"id"`
+		Message string `json:"message"`
+	} `json:"warnings"`
 	// Unsupported is never null, the page reads its length.
 	Unsupported []struct {
 		Text    string `json:"text"`
@@ -419,10 +442,20 @@ type campaign struct {
 	Content *struct {
 		Salutation string `json:"salutation"`
 		Messages   []struct {
-			Channel string `json:"channel"`
-			Body    string `json:"body"`
+			Channel   string `json:"channel"`
+			Subject   string `json:"subject"`
+			Body      string `json:"body"`
+			MaxLength int    `json:"max_length"`
 		} `json:"messages"`
 	} `json:"content"`
+}
+
+func (c campaign) warningIDs() []string {
+	var ids []string
+	for _, warning := range c.Warnings {
+		ids = append(ids, warning.ID)
+	}
+	return ids
 }
 
 type audience struct{ Total, SMS, Email int }
@@ -463,10 +496,17 @@ func (a api) prepare(t *testing.T, request string) campaign {
 	if status := a.get(t, "/api/campaigns/"+created.ID, &prepared); status != http.StatusOK {
 		t.Fatalf("read: got %d, want 200", status)
 	}
-	if created.Unsupported == nil || prepared.Unsupported == nil {
-		t.Error("unsupported is null or missing, the page expects an array")
-	}
+	created.expectArrays(t)
+	prepared.expectArrays(t)
 	return prepared
+}
+
+// expectArrays checks the lists that the page reads without looking for null.
+func (c campaign) expectArrays(t *testing.T) {
+	t.Helper()
+	if c.Unsupported == nil || c.Blockers == nil || c.Warnings == nil || c.Preview != nil && c.Preview.Channels == nil {
+		t.Errorf("a list is null or missing, the page expects an array: %+v", c)
+	}
 }
 
 func (a api) create(t *testing.T, request string, body any) int {

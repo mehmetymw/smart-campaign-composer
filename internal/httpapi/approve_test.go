@@ -1,10 +1,10 @@
 package httpapi_test
 
 import (
-	"fmt"
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -57,7 +57,7 @@ func TestRepeatedApprovalStartsOnce(t *testing.T) {
 	var approvals sync.WaitGroup
 	for range 20 {
 		approvals.Go(func() {
-			got, err := api.campaigns.Approve(t.Context(), draft.ID, draft.Version)
+			got, err := api.campaigns.Approve(t.Context(), draft.ID, draft.Version, nil)
 			if err != nil || got.Status != app.Approved {
 				t.Errorf("got status %q and error %v, want the running campaign", got.Status, err)
 			}
@@ -218,16 +218,25 @@ const day = 24 * time.Hour
 
 func (a api) approve(t *testing.T, id string, version int, body any) int {
 	t.Helper()
-	payload := strings.NewReader(fmt.Sprintf(`{"version": %d}`, version))
-	response, err := http.Post(a.url+"/api/campaigns/"+id+"/approve", "application/json", payload)
+	return a.approveAccepting(t, id, version, nil, body)
+}
+
+// approveAccepting approves with the ids of the accepted warnings.
+func (a api) approveAccepting(t *testing.T, id string, version int, accepted []string, body any) int {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{"version": version, "accepted_warnings": accepted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.Post(a.url+"/api/campaigns/"+id+"/approve", "application/json", bytes.NewReader(payload))
 	return decode(t, response, err, body)
 }
 
 // refuseApproval expects a 409 with an explanation, and an empty queue.
-func (a api) refuseApproval(t *testing.T, id string, version int) {
+func (a api) refuseApproval(t *testing.T, id string, version int, accepted ...string) {
 	t.Helper()
 	var body struct{ Error string }
-	if status := a.approve(t, id, version, &body); status != http.StatusConflict || body.Error == "" {
+	if status := a.approveAccepting(t, id, version, accepted, &body); status != http.StatusConflict || body.Error == "" {
 		t.Errorf("approve: got %d with error %q, want 409 with an error", status, body.Error)
 	}
 	if got := a.messages(t, id); len(got) != 0 {
