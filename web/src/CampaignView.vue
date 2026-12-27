@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getCampaign, type Campaign } from './api'
+import { approveCampaign, getCampaign, type ApiError, type Campaign } from './api'
 import { channelLabels, statusLabels } from './labels'
+import SendingStatus from './SendingStatus.vue'
 
 const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ loaded: [] }>()
@@ -10,21 +11,42 @@ const pollInterval = 1000
 
 const campaign = ref<Campaign>()
 const error = ref('')
+const approving = ref(false)
+const approvalError = ref<ApiError>()
 let timer: ReturnType<typeof setTimeout> | undefined
 let closed = false
 
 async function load() {
+  let again = false
   try {
     campaign.value = await getCampaign(props.id)
     error.value = ''
+    again = campaign.value.status === 'preparing'
   } catch (e) {
-    error.value = (e as Error).message
+    error.value = (e as ApiError).message
+    // An unknown campaign stays unknown, but a lost connection comes back.
+    again = (e as ApiError).temporary
   }
   if (closed) return
-  if (campaign.value?.status === 'preparing') {
+  if (again) {
     timer = setTimeout(load, pollInterval)
   } else if (campaign.value) {
     emit('loaded')
+  }
+}
+
+async function approve() {
+  approving.value = true
+  approvalError.value = undefined
+  try {
+    campaign.value = await approveCampaign(props.id, campaign.value!.version)
+    emit('loaded')
+  } catch (e) {
+    approvalError.value = e as ApiError
+    // The campaign may have changed, or it may have started although the answer was lost.
+    await load()
+  } finally {
+    approving.value = false
   }
 }
 
@@ -68,5 +90,17 @@ onUnmounted(() => {
       </p>
     </section>
     <p v-else-if="campaign.status === 'preparing'" class="muted">Hazırlanıyor…</p>
+
+    <!-- If only the answer was lost, the approval itself has worked. -->
+    <p v-if="approvalError && !(approvalError.temporary && campaign.status === 'approved')" class="error" role="alert">
+      {{ approvalError.message }}
+    </p>
+    <section v-if="campaign.status === 'draft'">
+      <p v-for="blocker in campaign.blockers" :key="blocker" class="notice">{{ blocker }}</p>
+      <button type="button" :disabled="approving || campaign.blockers.length > 0" @click="approve">
+        Onayla ve gönder
+      </button>
+    </section>
+    <SendingStatus v-if="campaign.status === 'approved'" :id="campaign.id" />
   </article>
 </template>

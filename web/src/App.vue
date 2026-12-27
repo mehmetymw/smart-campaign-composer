@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getConfig, listCampaigns, type Campaign, type CampaignSummary, type Config } from './api'
+import { getConfig, listCampaigns, type ApiError, type Campaign, type CampaignSummary, type Config } from './api'
 import CampaignView from './CampaignView.vue'
 import { statusLabels } from './labels'
 import RequestForm from './RequestForm.vue'
 
 const config = ref<Config>()
-const campaigns = ref<CampaignSummary[]>([])
+// Undefined until the list has been read once.
+const campaigns = ref<CampaignSummary[]>()
 const selectedId = ref('')
 const listError = ref('')
 const configError = ref('')
@@ -16,12 +17,29 @@ const readAddress = () => {
   selectedId.value = location.hash.replace(/^#\/campaigns\//, '').replace(/^#.*/, '')
 }
 
+const retryInterval = 1000
+let listTimer: ReturnType<typeof setTimeout> | undefined
+let configTimer: ReturnType<typeof setTimeout> | undefined
+let closed = false
+
 async function refreshList() {
+  clearTimeout(listTimer)
   try {
     campaigns.value = await listCampaigns()
     listError.value = ''
   } catch (e) {
-    listError.value = (e as Error).message
+    listError.value = (e as ApiError).message
+    if ((e as ApiError).temporary && !closed) listTimer = setTimeout(refreshList, retryInterval)
+  }
+}
+
+async function loadConfig() {
+  try {
+    config.value = await getConfig()
+    configError.value = ''
+  } catch (e) {
+    configError.value = (e as ApiError).message
+    if ((e as ApiError).temporary && !closed) configTimer = setTimeout(loadConfig, retryInterval)
   }
 }
 
@@ -30,17 +48,18 @@ function open(campaign: Campaign) {
   void refreshList()
 }
 
-onMounted(async () => {
+onMounted(() => {
   window.addEventListener('hashchange', readAddress)
   readAddress()
   void refreshList()
-  try {
-    config.value = await getConfig()
-  } catch (e) {
-    configError.value = (e as Error).message
-  }
+  void loadConfig()
 })
-onUnmounted(() => window.removeEventListener('hashchange', readAddress))
+onUnmounted(() => {
+  closed = true
+  clearTimeout(listTimer)
+  clearTimeout(configTimer)
+  window.removeEventListener('hashchange', readAddress)
+})
 </script>
 
 <template>
@@ -54,7 +73,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readAddress))
   <div class="layout">
     <aside>
       <h2>Kampanyalar</h2>
-      <p v-if="campaigns.length === 0" class="muted">Henüz kampanya yok.</p>
+      <p v-if="campaigns?.length === 0 && !listError" class="muted">Henüz kampanya yok.</p>
       <ul>
         <li v-for="c in campaigns" :key="c.id">
           <a :href="`#/campaigns/${c.id}`" :class="{ current: c.id === selectedId }">
