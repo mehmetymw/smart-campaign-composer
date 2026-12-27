@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +29,10 @@ type Faults struct {
 	// DropRate is the share of the other requests whose connection breaks instead of an answer,
 	// after the message has been handled.
 	DropRate float64
+	// ThrottleRate is the share of requests that start a period of ThrottleTime in which the
+	// whole channel only gets 429.
+	ThrottleRate float64
+	ThrottleTime time.Duration
 }
 
 // errorStatuses are equally likely. After a 502 the sender cannot know what happened.
@@ -41,10 +48,13 @@ type message struct {
 type handler struct {
 	store  *Store
 	faults Faults
+
+	mu             sync.Mutex
+	throttledUntil map[string]time.Time
 }
 
 func NewHandler(store *Store, faults Faults) http.Handler {
-	h := &handler{store: store, faults: faults}
+	h := &handler{store: store, faults: faults, throttledUntil: map[string]time.Time{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /messages", h.receive)
 	return mux
@@ -68,6 +78,10 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.addRequest(ctx, key, m.Channel, arrivedAt); err != nil {
 		breakConnection("save request", err)
 	}
+	if wait := h.throttle(m.Channel); wait > 0 {
+		answerThrottled(w, wait)
+		return
+	}
 	time.Sleep(h.faults.MinDelay + time.Duration(rand.Float64()*float64(h.faults.MaxDelay-h.faults.MinDelay)))
 	if rand.Float64() < h.faults.ErrorRate {
 		http.Error(w, "temporary problem", errorStatuses[rand.IntN(len(errorStatuses))])
@@ -89,6 +103,32 @@ func (h *handler) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// throttle returns how long the channel still gets 429, and starts such a period now and then.
+func (h *handler) throttle(channel string) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if wait := time.Until(h.throttledUntil[channel]); wait > 0 {
+		return wait
+	}
+	if rand.Float64() >= h.faults.ThrottleRate {
+		return 0
+	}
+	h.throttledUntil[channel] = time.Now().Add(h.faults.ThrottleTime)
+	return h.faults.ThrottleTime
+}
+
+// answerThrottled uses both forms of Retry-After. They only hold whole seconds, so it rounds up.
+func answerThrottled(w http.ResponseWriter, wait time.Duration) {
+	now := time.Now()
+	retryAfter := strconv.Itoa(int(math.Ceil(wait.Seconds())))
+	if rand.IntN(2) == 0 {
+		retryAfter = now.Add(wait + time.Second).UTC().Format(http.TimeFormat)
+	}
+	w.Header().Set("Date", now.UTC().Format(http.TimeFormat))
+	w.Header().Set("Retry-After", retryAfter)
+	http.Error(w, "too many requests", http.StatusTooManyRequests)
 }
 
 // breakConnection ends the request without an answer, because it is not known what was saved.

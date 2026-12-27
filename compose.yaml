@@ -70,6 +70,9 @@ services:
       # Shares of all requests, between 0 and 1.
       ERROR_RATE: ${MOCK_ERROR_RATE:-0.03}
       DROP_RATE: ${MOCK_DROP_RATE:-0.01}
+      # A share of requests that make the whole channel answer 429 for a while.
+      THROTTLE_RATE: ${MOCK_THROTTLE_RATE:-0.002}
+      THROTTLE_TIME: ${MOCK_THROTTLE_TIME:-2s}
     restart: unless-stopped
     depends_on:
       db:

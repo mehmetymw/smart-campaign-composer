@@ -13,9 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smart-campaign-composer/internal/mockprovider"
+	"smart-campaign-composer/internal/openfiles"
 )
 
-const listenAddr = ":9000"
+const (
+	listenAddr = ":9000"
+	// openFiles is enough for the connections of a few workers.
+	openFiles = 1024
+)
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -26,6 +31,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+	openfiles.Reserve(openFiles)
 	faults, err := readFaults()
 	if err != nil {
 		return err
@@ -63,6 +69,12 @@ func readFaults() (faults mockprovider.Faults, err error) {
 	}
 	if faults.DropRate, err = strconv.ParseFloat(os.Getenv("DROP_RATE"), 64); err != nil {
 		return faults, fmt.Errorf("DROP_RATE: %w", err)
+	}
+	if faults.ThrottleRate, err = strconv.ParseFloat(os.Getenv("THROTTLE_RATE"), 64); err != nil {
+		return faults, fmt.Errorf("THROTTLE_RATE: %w", err)
+	}
+	if faults.ThrottleTime, err = time.ParseDuration(os.Getenv("THROTTLE_TIME")); err != nil {
+		return faults, fmt.Errorf("THROTTLE_TIME: %w", err)
 	}
 	return faults, nil
 }
