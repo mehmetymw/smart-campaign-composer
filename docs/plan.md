@@ -42,12 +42,13 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Örnek istek yazılınca kural açıklaması, üç sayı ve içerik görünür.
 - **Testler:** kural doğrulama, gerçek PostgreSQL'de kitle, "20 gün önce sipariş, 5 gün önce sepet" kişisi, paket import kuralları
 
-### [ ] 3. Onaydan gönderime: ilk uçtan uca akış
+### [x] 3. Onaydan gönderime: ilk uçtan uca akış
 
-- **Yazılacak:** Onay transaction'ı, `worker`, her mesajı kabul eden `mockprovider`, basit durum sayıları, `api` ve `worker` için Compose'da `restart: unless-stopped` (mimari 7, 8)
+- **Yazılacak:** Onay transaction'ı, `worker`, her mesajı kabul eden `mockprovider`, basit durum sayıları, `api` ve `worker` için Compose'da `restart: unless-stopped` (mimari 7, 8). Kampanya sayfası açılışta API'ye ulaşamazsa yeniden dener, kampanya bulunamadıysa durur
 - **Karşıladığı:** ONY-1–6; KAN-3, 5; GON-1, 4; TKP-1; SIS-2; K-001, 008, 027, 028, 034, 036
 - **Bitti:** Örnek istek onaylanır ve bütün mesajlar "gönderildi" olur. Çöken `api` ve `worker` kendiliğinden kalkar, `docker compose stop worker` ile durdurulan worker kapalı kalır.
-- **Testler:** çift onay, eski sürüm, sayı değişince yeniden onay, boş kitle, uçtan uca API akışı
+- **Testler:** çift onay, eski sürüm, sayı değişince yeniden onay, boş kitle, uçtan uca API akışı, kampanya sayfasının bağlantı hatasında yeniden denemesi
+- **Bu parçada olmayanlar:** Yeniden deneme yok, yanıtı alınamayan mesaj "sonucu belirsiz" olur. Worker istek ortasında çökerse veya sonucu veritabanına yazamazsa o mesajlar "gönderiliyor"da kalır. İkisi de 4. parçada, hız sınırı 5. parçada çözülür.
 
 ### [ ] 4. Gönderim güvenilirliği
 
@@ -59,10 +60,10 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 
 ### [ ] 5. Hız sınırı ve 429
 
-- **Yazılacak:** `send_slots`, kanalı durdurma, `Retry-After` (mimari 9)
+- **Yazılacak:** `send_slots`, kanalı durdurma, `Retry-After` (mimari 9). Worker şu an 20 mesaj alıp hepsinin bitmesini bekliyor, tek yavaş yanıt diğerlerini de bekletiyor. Biten mesajın yerine hemen yenisi alınacak
 - **Karşıladığı:** GON-6, 8; K-011, 040, 041
 - **Bitti:** Birden fazla worker varken hiçbir 1 saniyelik pencerede kanal başına 100 istek aşılmaz.
-- **Testler:** provider'daki varış zamanları, saniye ve tarih biçimli `Retry-After`, bozuk ve çok uzun değerler
+- **Testler:** provider'daki varış zamanları, saniye ve tarih biçimli `Retry-After`, bozuk ve çok uzun değerler, provider yavaş yanıt verirken de kanal başına saniyede 90 isteğe ulaşılması
 - **Risk:** 50 ms'lik pay Windows'taki Docker'da dar gelebilir. Parça küçük bir ölçümle başlar.
 
 ### [ ] 6. Kuralın tamamı

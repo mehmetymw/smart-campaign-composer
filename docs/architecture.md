@@ -131,7 +131,9 @@ Tek transaction'dır:
 2. Aynı sürüm zaten onaylanmışsa kampanyanın durumu döner. Sürüm eskiyse veya kampanya taslak değilse onay reddedilir.
 3. İçerik, kanallar ve kabul edilen uyarılar kontrol edilir. Kuralları `app` bir kontrol fonksiyonu olarak verir, `postgres` yalnızca çağırır.
 4. Savepoint alınır, kitle o anki saatle hesaplanıp mesaj satırları tek SQL komutuyla yazılır. Sayılar yazılan satırlardan çıkarılır.
-5. Sayılar önizlemeyle aynıysa kampanya `approved` olur. Farklıysa veya kimse yoksa savepoint'e dönülür, yeni sayılar ve yeni sürüm aynı transaction'da yazılır. Kilit hiç bırakılmaz.
+5. Sayılar önizlemeyle aynıysa kampanya `approved` olur. Farklıysa savepoint'e dönülür, yeni sayılar ve yeni sürüm aynı transaction'da yazılır. Sayılar değişmemiş ama kimse yoksa yalnızca onay engellenir, sürüm artmaz. Kilit hiç bırakılmaz.
+
+Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden okur.
 
 **Onayı engelleyenler:** hiç kanal seçilmemesi, kimsenin mesaj alamaması, seçili bir kanalın içeriğinin geçersiz olması, kabul edilmemiş uyarı (K-036, K-037).
 
