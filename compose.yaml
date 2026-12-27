@@ -63,6 +63,17 @@ services:
   mockprovider:
     build: .
     command: mockprovider
+    environment:
+      DATABASE_URL: postgres://campaign:campaign@db:5432/mockprovider
+      MIN_DELAY: ${MOCK_MIN_DELAY:-50ms}
+      MAX_DELAY: ${MOCK_MAX_DELAY:-300ms}
+      # Shares of all requests, between 0 and 1.
+      ERROR_RATE: ${MOCK_ERROR_RATE:-0.03}
+      DROP_RATE: ${MOCK_DROP_RATE:-0.01}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
 
   web:
     build: web
