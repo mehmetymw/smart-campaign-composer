@@ -36,6 +36,8 @@ docker compose down -v
 
 `make eval` gerçek LLM'in doğruluğunu ölçer, key ister ve ücretlidir: 32 vaka 3'er kez çalışır. 28 Aralık 2026'daki çalıştırma yaklaşık 2,3 $ tuttu ve bir buçuk dakika sürdü. Rapor ekrana ve `eval-report/report.md` dosyasına yazılır. Demo verisine dokunmaz.
 
+O çalıştırmanın [raporu](docs/eval-report-2026-12-28.md) ve yapıldığı [Claude oturumunun kaydı](ai-sessions/aead221c-8c9d-4455-acf1-ddb77f71f0da.jsonl) repodadır.
+
 ### Onaydan sonra izni geri çekme
 
 Mesajlar hızlı gittiği için önce worker'ı durdurun:
