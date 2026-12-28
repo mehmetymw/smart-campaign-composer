@@ -1,8 +1,8 @@
 # AI oturumları
 
-Bu klasörde projeyi geliştirdiğim Claude Code oturumlarının kayıtları var: 10 ana oturum ve 15 alt agent kaydı.
+Bu klasörde projeyi geliştirdiğim Claude Code oturumlarının kayıtları var: 11 ana oturum ve 15 alt agent kaydı.
 
-Teslimden önceki son belge düzeltmelerini (28 Aralık) ayrı bir Claude Code oturumunda yaptırdım. Onun kaydı, oturum bittikten sonra ayrı bir commit'le eklenir.
+Teslimden önceki son belge düzeltmelerini (28 Aralık) ayrı bir Claude Code oturumunda yaptırdım. Onun kaydı da burada: `06763997-4d6a-4da0-be11-64dbfc1878e4.jsonl`.
 
 ## Burada olmayan oturumlar
 
