@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -390,6 +391,75 @@ func TestListShowsNewestFirst(t *testing.T) {
 	}
 }
 
+// KIT-9: the list shows how many people a campaign reaches as soon as that is known. Before that the
+// number is null, which is not the same as nobody.
+func TestListShowsTheAudience(t *testing.T) {
+	validRule, unavailable := step{answer: istanbulRule}, step{err: errors.New("LLM is unavailable")}
+	cases := []struct {
+		name    string
+		llm     app.LLM
+		request string
+		users   bool
+		status  string
+		want    any // JSON numbers are float64
+	}{
+		{"draft", llm.Mock{}, exampleRequest, true, "draft", 3.0},
+		{"draft for nobody", llm.Mock{}, exampleRequest, false, "draft", 0.0},
+		{"content call fails", &scriptedLLM{rules: []step{validRule}, contents: []step{unavailable}}, exampleRequest, true, "failed", 3.0},
+		{"rule call fails", &scriptedLLM{rules: []step{unavailable}}, exampleRequest, true, "failed", nil},
+		{"stopped by an unsupported part", llm.Mock{}, "Çok harcayan kullanıcılara %20 indirim gönder.", true, "stopped", nil},
+		{"stopped without an audience", llm.Mock{}, "SMS ile %20 indirim duyurusu gönder.", true, "stopped", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			api := newAPI(t, c.llm)
+			if c.users {
+				api.insertIstanbulUsersWithCart(t)
+			}
+			api.prepare(t, c.request)
+			api.expectInList(t, c.status, c.want)
+		})
+	}
+
+	t.Run("while preparing", func(t *testing.T) {
+		gate, writing := make(chan struct{}), make(chan struct{})
+		api := newAPI(t, &scriptedLLM{
+			rules: []step{{answer: istanbulRule, write: func(ctx context.Context, _ func(domain.Content)) error {
+				return wait(ctx, gate)
+			}}},
+			contents: []step{{content: texts("%30", "geçerli"), write: func(ctx context.Context, _ func(domain.Content)) error {
+				close(writing)
+				return wait(ctx, gate)
+			}}},
+		})
+		api.insertIstanbulUsersWithCart(t)
+		api.create(t, exampleRequest, nil)
+		api.expectInList(t, "preparing", nil)
+		pass(t, gate)
+		select {
+		case <-writing:
+		case <-time.After(20 * time.Second):
+			t.Fatal("the content was not asked for")
+		}
+		api.expectInList(t, "preparing", 3.0)
+		pass(t, gate)
+	})
+}
+
+// expectInList checks the only campaign in the list. The field must be there even if it is null.
+func (a api) expectInList(t *testing.T, status string, audience any) {
+	t.Helper()
+	var list []map[string]any
+	a.get(t, "/api/campaigns", &list)
+	if len(list) != 1 {
+		t.Fatalf("got %d campaigns, want 1", len(list))
+	}
+	total, exists := list[0]["audience_total"]
+	if list[0]["status"] != status || !exists || total != audience {
+		t.Errorf("got %v, want status %s and audience_total %v", list[0], status, audience)
+	}
+}
+
 // LLM-2.
 func TestConfig(t *testing.T) {
 	cases := []struct {
@@ -487,9 +557,15 @@ func newAPI(t *testing.T, model app.LLM) api {
 
 func newAPIWithClock(t *testing.T, model app.LLM, now func() time.Time) api {
 	t.Helper()
+	return newAPIWithMetrics(t, prometheus.NewRegistry(), model, now)
+}
+
+// newAPIWithMetrics gets the registry that the LLM reports to.
+func newAPIWithMetrics(t *testing.T, registry *prometheus.Registry, model app.LLM, now func() time.Time) api {
+	t.Helper()
 	pool := postgrestest.New(t)
 	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, now)
-	server := httptest.NewServer(httpapi.NewHandler(campaigns, pool.Ping))
+	server := httptest.NewServer(httpapi.NewHandler(campaigns, pool.Ping, registry))
 	t.Cleanup(func() {
 		campaigns.Stop() // a failed test can leave a preparation behind
 		server.Close()

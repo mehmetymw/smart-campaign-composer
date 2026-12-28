@@ -20,11 +20,12 @@ var queued = app.QueuedMessage{
 // K-034, K-039: the text is made while sending, and the key is the message id.
 func TestSenderSendsPersonalizedMessage(t *testing.T) {
 	provider := &fakeProvider{outcome: app.OutcomeAccepted}
-	if err := app.NewSender(&fakeOutbox{allowed: true}, provider).Send(t.Context(), queued); err != nil {
+	outbox := &fakeOutbox{allowed: true, attempts: domain.Attempts{Count: 3, First: time.Now()}}
+	if err := app.NewSender(outbox, provider).Send(t.Context(), queued); err != nil {
 		t.Fatal(err)
 	}
 	want := app.Delivery{
-		Key: "m1", Address: "1@example.com",
+		Key: "m1", Attempt: 3, Address: "1@example.com",
 		Message: domain.Message{Channel: domain.Email, Subject: "Ayşe, %30 indirim", Body: "Merhaba Ayşe"},
 	}
 	if len(provider.got) != 1 || provider.got[0] != want {
@@ -253,12 +254,14 @@ func TestShutdown(t *testing.T) {
 
 // TKP-1.
 func TestFinishedNeedsFinalStatusForEveryMessage(t *testing.T) {
-	final := map[app.MessageStatus]int{app.Sent: 1, app.SendFailed: 1, app.Skipped: 1, app.Uncertain: 1}
+	final := &app.ChannelStats{Messages: map[app.MessageStatus]int{
+		app.Sent: 1, app.SendFailed: 1, app.Skipped: 1, app.Uncertain: 1,
+	}}
 	if !(app.Stats{domain.SMS: final, domain.Email: final}).Finished() {
 		t.Error("not finished although every status is final")
 	}
 	for _, status := range []app.MessageStatus{app.Pending, app.Sending} {
-		if (app.Stats{domain.SMS: final, domain.Email: {status: 1}}).Finished() {
+		if (app.Stats{domain.SMS: final, domain.Email: {Messages: map[app.MessageStatus]int{status: 1}}}).Finished() {
 			t.Errorf("finished although a message is %s", status)
 		}
 	}

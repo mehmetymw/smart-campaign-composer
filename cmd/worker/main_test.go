@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -255,6 +256,68 @@ func throttleSMS(t *testing.T) (steady bool) {
 func clockJump(start time.Time) time.Duration {
 	now := time.Now()
 	return now.Round(0).Sub(start.Round(0)) - now.Sub(start) // Round(0) leaves the steady clock out
+}
+
+// TKP-4, TKP-5, K-045: the worker process reports what it did itself, on its own port. A single
+// worker, because a second one could not listen on the same port in this container.
+func TestWorkerServesMetricsAndHealth(t *testing.T) {
+	pool := postgrestest.New(t)
+	queueMessages(t, pool, 3, 1)
+	arrivals := &arrivals{}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The first SMS fails once, and the only e-mail comes too early once.
+		if n, _ := arrivals.add(r); n > 1 {
+			return
+		}
+		if r.Header.Get("Channel") == "sms" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(provider.Close)
+	startWorker(t, pool, provider.URL)
+	waitUntilFinished(t, pool)
+
+	if status, body := fetch(t, "/health/ready"); status != http.StatusOK {
+		t.Errorf("ready: got %d with %q, want 200", status, body)
+	}
+	status, body := fetch(t, "/metrics")
+	if status != http.StatusOK {
+		t.Errorf("metrics: got %d, want 200", status)
+	}
+	for _, want := range []string{
+		`campaign_provider_response_seconds_count{channel="sms"} 4`,
+		`campaign_provider_response_seconds_count{channel="email"} 2`,
+		`campaign_send_retries_total{channel="sms"} 1`,
+		`campaign_send_retries_total{channel="email"} 0`,
+		`campaign_provider_throttled_total{channel="sms"} 0`,
+		`campaign_provider_throttled_total{channel="email"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("%s is missing in the metrics:\n%s", want, body)
+		}
+	}
+	// The sum over all workers would count each message several times.
+	if strings.Contains(body, "campaign_queue") || strings.Contains(body, "campaign_messages") {
+		t.Errorf("the worker reports the state of the queue, which only the API should:\n%s", body)
+	}
+}
+
+// fetch asks the running worker.
+func fetch(t *testing.T, path string) (status int, body string) {
+	t.Helper()
+	response, err := http.Get("http://127.0.0.1:9100" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode, string(content)
 }
 
 // arrivals records when requests reach the provider.

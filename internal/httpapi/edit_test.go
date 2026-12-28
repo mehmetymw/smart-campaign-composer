@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -358,7 +359,7 @@ func TestEditedContentReachesTheProviderWithinTheLimit(t *testing.T) {
 
 	server := httptest.NewServer(api.newProvider(t, mockprovider.Faults{}))
 	defer server.Close()
-	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL, prometheus.NewRegistry()))
 	api.waitUntilFinished(t, draft.ID)
 	stopWorker()
 

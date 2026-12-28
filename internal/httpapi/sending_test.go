@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/llm"
@@ -44,7 +47,7 @@ func TestExampleRequestReachesEveryoneOnce(t *testing.T) {
 	received := &recorder{provider: api.newProvider(t, mockprovider.Faults{}), texts: map[string][]string{}}
 	server := httptest.NewServer(received)
 	defer server.Close()
-	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL, prometheus.NewRegistry()))
 	api.waitUntilFinished(t, draft.ID)
 	stopWorker()
 
@@ -89,7 +92,7 @@ func TestLostAnswerDoesNotRepeatTheMessage(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL, prometheus.NewRegistry()))
 	api.waitUntilFinished(t, draft.ID)
 	stopWorker()
 
@@ -129,11 +132,14 @@ func TestWithdrawnConsentStopsQueuedMessage(t *testing.T) {
 
 	server := httptest.NewServer(api.newProvider(t, mockprovider.Faults{}))
 	defer server.Close()
-	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL))
+	stopWorker := startWorker(postgres.NewStore(api.pool), provider.NewClient(server.URL, prometheus.NewRegistry()))
 	api.waitUntilFinished(t, draft.ID)
 	stopWorker()
 
-	want := stats{Finished: true, Channels: []channelStats{{Channel: "sms", Sent: 1, Skipped: 1}, {Channel: "email", Sent: 2}}}
+	want := stats{Finished: true, Channels: []channelStats{
+		{Channel: "sms", Sent: 1, Skipped: 1, Reasons: []reasonCount{{"skipped", "no_consent", 1}}},
+		{Channel: "email", Sent: 2},
+	}}
 	if got := api.stats(t, draft.ID); !got.equal(want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -218,6 +224,13 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	r.provider.ServeHTTP(w, request)
 }
 
+// channelOf reads the channel of a request to the provider.
+func channelOf(r *http.Request) string {
+	var m struct{ Channel string }
+	_ = json.NewDecoder(r.Body).Decode(&m)
+	return m.Channel
+}
+
 // stats is the JSON the page reads (web/src/api.ts).
 type stats struct {
 	Finished bool
@@ -227,17 +240,35 @@ type stats struct {
 type channelStats struct {
 	Channel                                            string
 	Pending, Sending, Sent, Failed, Skipped, Uncertain int
+	Reasons                                            []reasonCount
+	PausedSeconds                                      int `json:"paused_seconds"`
 }
 
-func (s stats) equal(other stats) bool {
-	return s.Finished == other.Finished && slices.Equal(s.Channels, other.Channels)
+type reasonCount struct {
+	Status, Reason string
+	Count          int
 }
 
+func (s stats) equal(other stats) bool { return reflect.DeepEqual(s, other) }
+
+// stats sorts the reasons, because their order is free, and leaves out an empty list.
 func (a api) stats(t *testing.T, id string) stats {
 	t.Helper()
 	var got stats
 	if status := a.get(t, "/api/campaigns/"+id+"/stats", &got); status != http.StatusOK {
 		t.Fatalf("stats: got %d, want 200", status)
+	}
+	for i := range got.Channels {
+		reasons := &got.Channels[i].Reasons
+		if *reasons == nil {
+			t.Error("reasons is null or missing, the page expects an array")
+		}
+		if len(*reasons) == 0 {
+			*reasons = nil
+		}
+		slices.SortFunc(*reasons, func(a, b reasonCount) int {
+			return cmp.Or(cmp.Compare(a.Status, b.Status), cmp.Compare(a.Reason, b.Reason))
+		})
 	}
 	return got
 }

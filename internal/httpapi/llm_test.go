@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -133,6 +134,11 @@ func TestRealLLMFailureIsShown(t *testing.T) {
 // the content call is streamed.
 func realLLM(t *testing.T, rule, content http.HandlerFunc) app.LLM {
 	t.Helper()
+	return realLLMWithMetrics(t, prometheus.NewRegistry(), rule, content)
+}
+
+func realLLMWithMetrics(t *testing.T, registry *prometheus.Registry, rule, content http.HandlerFunc) app.LLM {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			OutputConfig struct{ Format any } `json:"output_config"`
@@ -152,7 +158,7 @@ func realLLM(t *testing.T, rule, content http.HandlerFunc) app.LLM {
 		}
 	}))
 	t.Cleanup(server.Close)
-	return llm.NewAnthropic("test-key", "claude-test", option.WithBaseURL(server.URL))
+	return llm.NewAnthropic("test-key", "claude-test", registry, option.WithBaseURL(server.URL))
 }
 
 // answer is a message of the Anthropic API.

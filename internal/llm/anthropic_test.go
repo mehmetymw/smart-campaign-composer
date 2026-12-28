@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -57,13 +58,13 @@ func TestNewSelectsTheLLM(t *testing.T) {
 	// Only the arguments decide.
 	t.Setenv("ANTHROPIC_API_KEY", "key-from-environment")
 	for _, key := range []string{"", " \n"} {
-		got := llm.New(key, "some-model")
+		got := llm.New(key, "some-model", prometheus.NewRegistry())
 		if _, mock := got.(llm.Mock); !mock {
 			t.Errorf("key %q: got %T, want the mock", key, got)
 		}
 	}
 	for model, want := range map[string]string{"": defaultModel, " ": defaultModel, "some-model": "some-model"} {
-		got := llm.New("test-key", model)
+		got := llm.New("test-key", model, prometheus.NewRegistry())
 		if _, real := got.(*llm.Anthropic); !real || got.Name() != want || got.Examples() != nil {
 			t.Errorf("model %q: got %T %q with examples %q, want the real LLM %q without examples",
 				model, got, got.Name(), got.Examples(), want)
@@ -146,7 +147,7 @@ func TestEnvironmentIsIgnored(t *testing.T) {
 		message("end_turn", text(validRule))(recorder, r)
 		return recorder.Result(), nil
 	})
-	client := llm.NewAnthropic("test-key", "", option.WithHTTPClient(&http.Client{Transport: transport}))
+	client := llm.NewAnthropic("test-key", "", prometheus.NewRegistry(), option.WithHTTPClient(&http.Client{Transport: transport}))
 	if _, err := client.GenerateRule(t.Context(), "request", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -559,7 +560,7 @@ func newFakeAPI(t *testing.T, answers ...http.HandlerFunc) *fakeAPI {
 }
 
 func (f *fakeAPI) client(model string) *llm.Anthropic {
-	return llm.NewAnthropic("test-key", model, option.WithBaseURL(f.url))
+	return llm.NewAnthropic("test-key", model, prometheus.NewRegistry(), option.WithBaseURL(f.url))
 }
 
 func (f *fakeAPI) received() []sentRequest {

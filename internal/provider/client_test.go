@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
 	"smart-campaign-composer/internal/provider"
@@ -50,7 +52,7 @@ func TestOutcomeOfAnswer(t *testing.T) {
 			// Shorter than the real limit, so the test does not wait 10 seconds.
 			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 			defer cancel()
-			got, err := provider.NewClient(server.URL).Send(ctx, delivery)
+			got, err := provider.NewClient(server.URL, prometheus.NewRegistry()).Send(ctx, delivery)
 			if got.Outcome != c.want || (err == nil) != (c.want == app.OutcomeAccepted) {
 				t.Errorf("got outcome %v and error %v, want outcome %v and an error unless accepted", got.Outcome, err, c.want)
 			}
@@ -93,7 +95,7 @@ func TestRetryAfter(t *testing.T) {
 				}
 				w.WriteHeader(http.StatusTooManyRequests)
 			})
-			got, _ := provider.NewClient(server.URL).Send(t.Context(), delivery)
+			got, _ := provider.NewClient(server.URL, prometheus.NewRegistry()).Send(t.Context(), delivery)
 			if want := (app.Answer{Outcome: app.OutcomeThrottled, RetryAfter: c.want}); got != want {
 				t.Errorf("Retry-After %q: got %+v, want %+v", c.value, got, want)
 			}
@@ -105,7 +107,7 @@ func TestRetryAfter(t *testing.T) {
 func TestUnreachableProviderIsTemporary(t *testing.T) {
 	server, _ := newServer(t, nil)
 	server.Close()
-	if got, err := provider.NewClient(server.URL).Send(t.Context(), delivery); got.Outcome != app.OutcomeTemporary || err == nil {
+	if got, err := provider.NewClient(server.URL, prometheus.NewRegistry()).Send(t.Context(), delivery); got.Outcome != app.OutcomeTemporary || err == nil {
 		t.Errorf("got outcome %v and error %v, want temporary with an error", got.Outcome, err)
 	}
 }
@@ -118,7 +120,7 @@ func TestBrokenReusedConnectionIsNotRetried(t *testing.T) {
 			breakConnection(w, r)
 		}
 	})
-	client := provider.NewClient(server.URL)
+	client := provider.NewClient(server.URL, prometheus.NewRegistry())
 	second := delivery
 	second.Key = "second"
 
@@ -137,7 +139,7 @@ func TestBrokenReusedConnectionIsNotRetried(t *testing.T) {
 // Whether the client notices the closed connection in time is a race, hence the many rounds.
 func TestIdleConnectionClosedByProvider(t *testing.T) {
 	server, requests := newServer(t, func(http.ResponseWriter, *http.Request) {})
-	client := provider.NewClient(server.URL)
+	client := provider.NewClient(server.URL, prometheus.NewRegistry())
 	for n := range int64(500) {
 		if got, err := client.Send(t.Context(), delivery); got.Outcome != app.OutcomeAccepted {
 			t.Fatalf("message %d: got outcome %v and error %v, want accepted", n+1, got.Outcome, err)
@@ -155,7 +157,7 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
 		}
 	})
-	_, _ = provider.NewClient(server.URL).Send(t.Context(), delivery)
+	_, _ = provider.NewClient(server.URL, prometheus.NewRegistry()).Send(t.Context(), delivery)
 	if requests.Load() != 1 {
 		t.Errorf("got %d requests, want 1", requests.Load())
 	}
@@ -184,7 +186,7 @@ func TestRequestCarriesTheMessage(t *testing.T) {
 				}
 			})
 			d := app.Delivery{Key: "m1", Address: "address", Message: c.message}
-			if got, err := provider.NewClient(server.URL).Send(t.Context(), d); got.Outcome != app.OutcomeAccepted {
+			if got, err := provider.NewClient(server.URL, prometheus.NewRegistry()).Send(t.Context(), d); got.Outcome != app.OutcomeAccepted {
 				t.Fatalf("got outcome %v and error %v, want accepted", got.Outcome, err)
 			}
 			if request != "POST /messages" || key != "m1" || got != c.want {
