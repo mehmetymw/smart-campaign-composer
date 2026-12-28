@@ -26,5 +26,23 @@ services:
       db:
         condition: service_healthy
 
+  # Calls the real LLM, which costs money. Only runs when it is named.
+  eval:
+    profiles: [eval]
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    command: ["go", "run", "./cmd/eval"]
+    environment:
+      DATABASE_URL: postgres://campaign:campaign@db:5432/campaign
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+    volumes:
+      - go-build-cache:/root/.cache/go-build
+      - ./eval-report:/src/eval-report
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   go-build-cache:
