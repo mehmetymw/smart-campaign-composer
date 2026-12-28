@@ -222,7 +222,9 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 `web` sunucusu bu akışı biriktirmeden ve sıkıştırmadan iletir, bunu yanıttaki `X-Accel-Buffering: no` başlığı sağlar. Yoksa metin ekrana parça parça değil topluca gelirdi. Bağlantı zaman aşımı, boş sinyalin aralığından uzundur.
 
-**Dashboard:** Sayıları saniyede bir okur, önceki yanıt gelmeden yenisini istemez, bütün mesajlar son duruma gelince durur. Kanal başına durum sayılarını, nedenleri ve kanal durmuşsa kalan süreyi gösterir (K-044).
+**Dashboard:** Sayıları saniyede bir okur, önceki yanıt gelmeden yenisini istemez, bütün mesajlar son duruma gelince durur. Kanal başına ilerleme çubuğunu, durum sayılarını, nedenleri ve kanal durmuşsa kalan süreyi gösterir (K-044). Kampanya listesi yalnızca hazırlanan bir kampanya varken saniyede bir okunur.
+
+**Telefon:** Dar ekranda ya açık kampanya ya da istek formuyla liste görünür. Kampanyadan listeye üstteki bağlantıyla dönülür.
 
 ## 11. API
 
@@ -242,15 +244,18 @@ Onaylanmayan istek 409 döner. Arayüz mesajı gösterir ve kampanyayı yeniden 
 
 | Nerede | Ne verir | Kaynağı |
 |---|---|---|
-| API `/metrics` | Kuyruk derinliği, en eski bekleyen mesajın yaşı, sonuçlara göre mesaj sayısı | Veritabanı |
-| API `/metrics` | LLM çağrı süresi, hata sayısı, token kullanımı | API'nin belleği |
-| Worker `/metrics` | Yeniden deneme sayısı, 429 sayısı, provider yanıt süresi | Worker'ın belleği |
+| API `/metrics` | Kuyruk derinliği (`campaign_queue_messages`), en eski bekleyen mesajın yaşı (`campaign_queue_oldest_waiting_seconds`), sonuçlara göre mesaj sayısı (`campaign_messages_total`) | Veritabanı |
+| API `/metrics` | LLM çağrı süresi (`campaign_llm_call_seconds`), hata sayısı (`campaign_llm_errors_total`), token kullanımı (`campaign_llm_tokens_total`) | API'nin belleği |
+| Worker `/metrics` | Yeniden deneme sayısı (`campaign_send_retries_total`), 429 sayısı (`campaign_provider_throttled_total`), provider yanıt süresi (`campaign_provider_response_seconds`) | Worker'ın belleği |
 
-- Format Prometheus'tur. Kampanya kimliği ve kişisel veri bulunmaz.
+- Format Prometheus'tur ve resmi Go kütüphanesiyle üretilir. Kampanya kimliği ve kişisel veri bulunmaz. Bütün metrikler ilk olaydan önce de sıfır değeriyle görünür.
+- Bellekteki sayılar süreç yeniden başlayınca sıfırlanır. Veritabanı kapalıyken API yalnızca LLM metriklerini verir.
+- LLM hatası, eksiksiz yanıt gelmeyen çağrıdır: bağlantı veya API hatası, ret, yarıda kesilme, boş yanıt, `schema_enforcement_failed`. Yanıtın kurallara uymaması hata sayılmaz. Mock LLM'de bu metrikler sıfır kalır.
+- 429 alan istek yeniden deneme sayılmaz. Yanıtı hiç gelmeyen istek yanıt süresine girmez.
 - Mesajın yaşı, gönderilebilir olduğu andan itibaren sayılır. Worker durunca artar, ama kanal 429 yüzünden durunca da artar.
-- Worker'ın sabit dış portu yoktur, birden fazla worker çalışırken portlar çakışmaz.
+- Worker'ın sabit dış portu yoktur, Docker her worker'a boş bir port seçer. Böylece birden fazla worker çalışırken portlar çakışmaz.
 - API ve worker'da `/health/live` sürecin ayakta olduğunu, `/health/ready` veritabanına 1 saniye içinde erişebildiğini bildirir.
-- Loglar JSON'dur. Ad, telefon, e-posta ve istek metni yazılmaz (K-045).
+- Loglar JSON'dur. Ad, telefon, e-posta ve istek metni yazılmaz (K-045). LLM'in geçersiz kuralındaki hata istekten alıntı içerebildiği için loga yalnızca kuralın geçersiz olduğu yazılır. Anthropic API'sinin kendi hata mesajı olduğu gibi yazılır.
 
 ## 13. Seed ve mock'lar
 

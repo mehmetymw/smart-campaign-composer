@@ -97,7 +97,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Testler:** sahte sunucuyla ret, yarıda kesilme, 429 ve 5xx; key varken mock'a geçilmemesi
 - **Risk:** Belgedeki `schema_enforcement_failed`, model adı ve 30 gün saklama bilgisi önce resmi belgeden doğrulanır.
 
-### [ ] 10. Dashboard ve metrics
+### [x] 10. Dashboard ve metrics
 
 - **Yazılacak:** Saniyelik yenileme, nedenler, kanalın kalan bekleme süresi, `/metrics`, kişisel veri içermeyen loglar (mimari 10, 12)
 - **Arayüz düzenlemesi:** Listede tarih ve kişi sayısı, renkli durum etiketleri, SMS ve e-posta önizlemesi, ilerleme çubuğu, mobil görünüm. UI kütüphanesi eklenmez. Başlamadan önce taslak kullanıcıya gösterilir.

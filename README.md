@@ -9,7 +9,7 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 
 ## Kullanım
 
-> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve on örnek istekle uçtan uca akış (canlı içerik, taslak, düzenleme, yeniden üretme, uyarılar, onay, hız sınırıyla gönderim, yeniden deneme), izni geri çekme ve gerçek LLM çalışıyor. `make eval` ve metrics henüz yazılmadı, bunlarla ilgili komutlar tasarımdır.
+> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve on örnek istekle uçtan uca akış (canlı içerik, taslak, düzenleme, yeniden üretme, uyarılar, onay, hız sınırıyla gönderim, yeniden deneme, canlı takip), izni geri çekme, metrics ve gerçek LLM çalışıyor. `make eval` henüz yazılmadı, onunla ilgili komutlar tasarımdır.
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 
@@ -84,7 +84,9 @@ Worker kendiliğinden yeniden başlar. Yarım kalan mesajlar bir dakika "Gönder
 ### Metrics
 
 - API: `http://localhost:8081/metrics`
-- Worker: Portu Docker seçer. `docker compose port --index 1 worker 9100` adresi gösterir, sonuna `/metrics` ekleyin. Birden fazla worker varsa `--index` değerini değiştirin.
+- Worker: Her worker kendi sayılarını verir ve portunu Docker seçer. `docker compose ps worker` adresleri `127.0.0.1:55001->9100/tcp` biçiminde gösterir, örnekteki adres `http://localhost:55001/metrics` olur.
+
+İki worker çalıştırmak için `docker compose up -d --scale worker=2` yazın. API key yokken LLM metrikleri sıfır kalır, çünkü mock LLM çağrı yapmaz.
 
 En eski bekleyen mesajın yaşı sürekli artıyorsa worker durmuş veya kanal 429 yüzünden bekliyor olabilir.
 
