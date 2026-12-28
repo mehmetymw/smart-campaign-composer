@@ -9,10 +9,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// The two kinds of calls, as they appear in the log and in the metrics.
+// The kinds of calls, as they appear in the log and in the metrics.
 const (
 	callRule    = "rule"
 	callContent = "content"
+	// callLanguage is only for the eval, so the metrics of the API do not have it.
+	callLanguage = "language"
 )
 
 type metrics struct {

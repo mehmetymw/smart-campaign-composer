@@ -21,7 +21,8 @@ import (
 
 const (
 	defaultModel = "claude-opus-5-6"
-	effort       = anthropic.OutputConfigEffortMedium
+	// Effort is how much the model thinks before it answers.
+	Effort = anthropic.OutputConfigEffortMedium
 	// maxTokens also covers the thinking of the model, which is not part of the answer.
 	maxTokens = 16000
 )
@@ -75,7 +76,7 @@ func (*Anthropic) Examples() []string { return nil }
 
 func (a *Anthropic) GenerateRule(ctx context.Context, request string, correction *app.Correction) ([]byte, error) {
 	text, err := a.ask(ctx, callRule, rulePrompt, request, correction, anthropic.OutputConfigParam{
-		Effort: effort,
+		Effort: Effort,
 		Format: anthropic.JSONOutputFormatParam{Schema: ruleSchema},
 	}, nil)
 	return []byte(text), err
@@ -84,7 +85,7 @@ func (a *Anthropic) GenerateRule(ctx context.Context, request string, correction
 func (a *Anthropic) GenerateContent(ctx context.Context, request string, channels []domain.Channel,
 	correction *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
 	system := contentPrompt + contentFormat(channels)
-	answer, err := a.ask(ctx, callContent, system, request, correction, anthropic.OutputConfigParam{Effort: effort},
+	answer, err := a.ask(ctx, callContent, system, request, correction, anthropic.OutputConfigParam{Effort: Effort},
 		func(text string) { show(partialContent(text, channels)) })
 	if err != nil {
 		return domain.Content{}, "", err
@@ -93,8 +94,8 @@ func (a *Anthropic) GenerateContent(ctx context.Context, request string, channel
 	return content, answer, err
 }
 
-// ask returns the answer to a campaign request. An answer that is refused or cut off is an error.
-// If show is not nil, it gets everything written so far during the call.
+// ask returns the answer to a campaign request. If show is not nil, it gets everything written so
+// far during the call.
 func (a *Anthropic) ask(ctx context.Context, call, system, request string, correction *app.Correction,
 	output anthropic.OutputConfigParam, show func(string)) (string, error) {
 	// The request is untrusted. As a JSON string it cannot end early and pose as instructions.
@@ -107,11 +108,17 @@ func (a *Anthropic) ask(ctx context.Context, call, system, request string, corre
 	if err != nil {
 		return "", err
 	}
+	return a.answer(ctx, call, system, append(messages, more...), output, show)
+}
+
+// answer returns the text of a complete answer. One that is refused or cut off is an error.
+func (a *Anthropic) answer(ctx context.Context, call, system string, messages []anthropic.MessageParam,
+	output anthropic.OutputConfigParam, show func(string)) (string, error) {
 	params := anthropic.MessageNewParams{
 		Model:        a.model,
 		MaxTokens:    maxTokens,
 		System:       []anthropic.TextBlockParam{{Text: system}},
-		Messages:     append(messages, more...),
+		Messages:     messages,
 		OutputConfig: output,
 	}
 	message, err := a.send(ctx, call, params, show)
