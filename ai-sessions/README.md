@@ -1,6 +1,6 @@
 # AI oturumları
 
-Bu klasörde projeyi geliştirdiğim Claude Code oturumlarının kayıtları var: 11 ana oturum ve 15 alt agent kaydı.
+Bu klasörde projeyi geliştirdiğim Claude Code oturumlarının kayıtları var: 12 ana oturum ve 15 alt agent kaydı.
 
 Teslimden önceki son belge düzeltmelerini (28 Aralık) ayrı bir Claude Code oturumunda yaptırdım. Onun kaydı da burada: `06763997-4d6a-4da0-be11-64dbfc1878e4.jsonl`.
 
@@ -16,7 +16,7 @@ Teslimden önceki son belge düzeltmelerini (28 Aralık) ayrı bir Claude Code o
 
 E-posta adresleri, bir isim ve başka projelerimin adları `[E-POSTA]`, `[ISIM]` ve `[BASKA-PROJE]` ile değiştirildi.
 
-Claude Code'un otomatik eklediği sistem kayıtları (skill ve agent listeleri, sistem talimatları, hook ve hesap bilgileri), yüklenen skill belgeleri ve `docker` çıktılarında başka projelere ait satırlar çıkarıldı. Yanlış yazılmış klasör adı `interviews` olarak düzeltildi.
+Claude Code'un otomatik eklediği sistem kayıtları (skill ve agent listeleri, sistem talimatları, hook ve hesap bilgileri), yüklenen skill belgeleri ve `docker` çıktılarında başka projelere ait satırlar çıkarıldı. Bağlantı sınırı oturumunda (`06bf72f2`) maskeleme betiği, onun çıktısı ve bilgisayarımdaki bir program listesi de çıkarıldı. Yanlış yazılmış klasör adı `interviews` olarak düzeltildi.
 
 Kişisel bilgileri kaldırmak için bu klasörün commit'i teslimden önce yenilendi, kod commit'leri değişmedi. Bu temizlik ayrı bir Claude oturumunda yapıldı.
 
