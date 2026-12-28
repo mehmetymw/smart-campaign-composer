@@ -1,0 +1,19 @@
+# AI oturumları
+
+Bu klasörde projeyi geliştirdiğim Claude Code oturumlarının kayıtları var: 10 ana oturum ve 15 alt agent kaydı.
+
+## Burada olmayan oturumlar
+
+**Danışman oturumu (24–28 Aralık).** Projeyle paralel olarak ayrı bir Claude oturumu kullandım. İlk prompt'u ve buradaki mesajlarımın büyük kısmını orada taslak olarak hazırlattım, kararları ve kodu da orada tartışıp incelettim. Kayıtlardaki `<pasted_content>` bölümlerinin neredeyse hepsi oradan geliyor. Oturumu kişisel ve özensiz bir dille yazdığım için paylaşamıyorum.
+
+Önerileri AI'dan aldım, ama son kararları kendim verdim. Projedeki kararların ve kodun sorumluluğu bana ait. Mülakatta hem kararları hem de bu oturumu nasıl kullandığımı anlatabilirim.
+
+**Teslim incelemesi (28 Aralık).** Repoyu teslimden önce ayrı bir Claude oturumunda case'e göre incelettim. Bu dosyanın taslağını da o oturum yazdı.
+
+## Maskelenenler ve çıkarılanlar
+
+E-posta adresleri, bir isim ve başka projelerimin adları `[E-POSTA]`, `[ISIM]` ve `[BASKA-PROJE]` ile değiştirildi.
+
+Claude Code'un otomatik eklediği sistem kayıtları (skill ve agent listeleri, sistem talimatları, hook ve hesap bilgileri), yüklenen skill belgeleri ve `docker` çıktılarında başka projelere ait satırlar çıkarıldı. Yanlış yazılmış klasör adı `interviews` olarak düzeltildi.
+
+Bunların dışında mesajlarım, AI'ın yanıtları ve tool çağrıları olduğu gibi duruyor.
