@@ -327,7 +327,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Elenen:** Basit serbest metni anlayan mock.
 
 ## K-048 Eval kuralı önce birebir, sonra kitleye göre karşılaştırır
-2026-12-27 · Geçerli, K-003'ü tamamlar
+2026-12-27 · Geçerli, K-003'ü tamamlar, K-057 ile tamamlandı
 
 **Karar:** Kural beklenenle aynı değilse iki kural seed verisinde çalıştırılır. Aynı kullanıcılar seçiliyorsa vaka geçer ama raporda ayrıca görünür. İki kitle de boşsa bu yolla geçmez. Yaklaşık 30 vaka 3'er kez çalışır. Güvenlik vakaları her çalışmada, diğerleri en az %90 geçmelidir.
 **Neden:** Aynı kitle farklı kurallarla yazılabilir. Seed'de aynı sonucu vermek kuralların eşdeğer olduğunu kanıtlamaz, bu yüzden ayrıca gösterilir. LLM aynı isteğe farklı yanıt verebildiği için tek çalışma yetmez.
@@ -388,3 +388,9 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Karar:** Kural doğrulandıktan sonra içerik çağrısı başarısız olursa yeniden deneme yalnızca içeriği üretir. Kural yoksa veya geçersizse baştan başlar.
 **Neden:** Pazarlamacı kitleyi ekranda görmüştür, kural yeniden üretilseydi habersizce değişebilirdi. Bir ücretli çağrı da eksilir.
 **Elenen:** Hazırlığı her zaman baştan başlatmak.
+
+## K-057 Eval uygulamanın kendi hazırlık akışını çalıştırır
+2026-12-28 · Geçerli, K-048'i tamamlar
+
+**Karar:** Eval kuralı ve içeriği API ile aynı kodla hazırlatır, sonucu veritabanından okur. LLM'e ulaşılamayan çalışma başarısız değil ölçülememiş sayılır, ama eval'in geçmesini engeller.
+**Neden:** Prompt'u ayrıca çağıran bir eval, düzeltme isteğini ve doğrulamayı atlar ve pazarlamacının gördüğünden farklı bir şey ölçerdi. API hatası LLM'in doğruluğu hakkında bir şey söylemez, ama eksik ölçüm de geçmiş sayılamaz.

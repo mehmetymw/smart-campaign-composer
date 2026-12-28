@@ -9,8 +9,6 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 
 ## Kullanım
 
-> Kod parça parça yazılıyor, sıra ve durum [docs/plan.md](docs/plan.md) içinde. Şu an kurulum, health check, `make test`, kitle kuralının tamamı ve on örnek istekle uçtan uca akış (canlı içerik, taslak, düzenleme, yeniden üretme, uyarılar, onay, hız sınırıyla gönderim, yeniden deneme, canlı takip), izni geri çekme, metrics ve gerçek LLM çalışıyor. `make eval` henüz yazılmadı, onunla ilgili komutlar tasarımdır.
-
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
 
 ### Çalıştırma
@@ -34,7 +32,9 @@ docker compose down -v
 | `make test` | `docker compose -f compose.test.yaml run --rm --build test` |
 | `make eval` | `docker compose -f compose.test.yaml run --rm --build eval` |
 
-`make test` API key istemez. Testler ayrı bir veritabanı kullanır, demo verisine dokunmaz. Test veritabanı arkada açık kalır, kapatmak için `docker compose -f compose.test.yaml down` yazın. `make eval` key ister ve ücretlidir.
+`make test` API key istemez. Testler ayrı bir veritabanı kullanır, demo verisine dokunmaz. Test veritabanı arkada açık kalır, kapatmak için `docker compose -f compose.test.yaml down` yazın.
+
+`make eval` gerçek LLM'in doğruluğunu ölçer, key ister ve ücretlidir: 32 vaka 3'er kez çalışır. 28 Aralık 2026'daki çalıştırma yaklaşık 2,3 $ tuttu ve bir buçuk dakika sürdü. Rapor ekrana ve `eval-report/report.md` dosyasına yazılır. Demo verisine dokunmaz.
 
 ### Onaydan sonra izni geri çekme
 

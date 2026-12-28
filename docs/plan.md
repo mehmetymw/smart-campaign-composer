@@ -105,7 +105,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Değişiklik en geç 2 saniyede ekranda görünür, iki worker ayrı ayrı izlenir.
 - **Testler:** sayıların doğruluğu, istenen metriklerin varlığı, loglarda kişisel veri olmaması
 
-### [ ] 11. Eval ve kapanış
+### [x] 11. Eval ve kapanış
 
 - **Yazılacak:** Yaklaşık 30 vaka, karşılaştırma ve rapor, eval kodunun yerinin mimarideki paket tablosuna eklenmesi, sıfırdan kurulum denemesi (mimari 15)
 - **Karşıladığı:** LLM-6; SIS-4; K-003, 048
@@ -116,7 +116,7 @@ Kampanya iptali (K-017) plana dahil değildir, sonunda ayrıca konuşulur.
 
 ## README komutları
 
-README'deki "Kullanım" bölümünün başındaki not, henüz denenmemiş komutları sayar. 11. parçada tamamen kalkar.
+Her komut şu parçada denendi ve kesinleşti:
 
 | Komut | Kesinleştiği parça |
 |---|---|

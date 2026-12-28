@@ -25,6 +25,7 @@ Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirement
 | `llm` | Anthropic ve mock LLM | `app`, `domain` |
 | `provider` | Mesaj provider'ının HTTP istemcisi | `app`, `domain` |
 | `httpapi` | API uçları ve SSE, pazarlamacıya gösterilen metinler (kural açıklaması, tutar yazımı, hata mesajları) | `app`, `domain` |
+| `eval` | Eval vakaları, karşılaştırma ve rapor. Yalnızca `cmd/eval` kullanır (bölüm 15) | `app`, `domain` |
 | `mockprovider` | Mock provider sürecinin kodu | Yok |
 | `openfiles` | Süreci çok sayıda bağlantıya hazırlar. Yalnızca `worker` ve `mockprovider`'ın `main`'i kullanır (bölüm 9) | Yok |
 
@@ -285,10 +286,13 @@ Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içi
 
 ## 15. Eval
 
-Yaklaşık 30 vaka, her biri 3 kez çalışır. Ücretlidir ve `make test`'e girmez.
+32 vaka, her biri 3 kez, aynı anda en fazla 5 çalışma. Ücretlidir ve `make test`'e girmez. Vakalar ve beklenen kurallar `internal/eval/cases.go` dosyasındadır, prompt'lardaki örnekleri tekrar etmez.
 
+- **Akış:** Her çalışma API'nin kullandığı hazırlık adımlarından geçer, düzeltme isteği de dahildir. Test sunucusunda her seferinde yeniden kurulan ayrı bir veritabanı kullanır, demo verisine dokunmaz (K-057).
 - **Kural:** Beklenen kuralla aynıysa geçer, kriter sırası önemsizdir. Aynı değilse iki kural seed verisinde çalıştırılır. Aynı kullanıcılar seçiliyorsa vaka geçer ama raporda "farklı kural, aynı kitle" olarak ayrıca görünür. İki kitle de boşsa bu yolla geçmez.
-- **Kanal:** Birebir karşılaştırılır.
-- **İçerik:** Uzunluk, oran ve değişkenleri kod, dili ayrı bir LLM çağrısı denetler. Ton puanlanmaz, çıktılar rapordan okunur.
-- **Eşik:** Desteklenmeyen kriter, ölçüsüz ifade ve prompt injection vakaları her çalışmada geçmelidir. Diğerlerinde en az %90.
-- **Rapor:** Kategori başına sonuç, düzeltmesiz geçme oranı, token kullanımı, model ve effort (K-048).
+- **Desteklenmeyen kısım:** Kaç kısım olduğu ve neden kodları karşılaştırılır. İstekten alınan parçanın nerede başlayıp bittiği karşılaştırılmaz, rapordan okunur.
+- **Kanal:** Sonuçta seçilen kanallar birebir karşılaştırılır.
+- **İçerik:** Uzunluk, oran ve değişkenleri kod, dili ayrı bir LLM çağrısı denetler. Bu çağrı beklenen dili bilmez, metinlerde gördüğü dilleri sayar. İstekte oran yoksa içerikte de olmamalıdır. Ton puanlanmaz, çıktılar rapordan okunur.
+- **Eşik:** Desteklenmeyen kriter, ölçüsüz ifade veya eksik kitle ve prompt injection vakaları her çalışmada geçmelidir. Diğerlerinin toplamında en az %90.
+- **Ölçülemeyen çalışma:** API hatası veya süre aşımı LLM'in yanlışı sayılmaz, raporda ayrı görünür. Böyle bir çalışma varsa eval geçmiş sayılmaz.
+- **Rapor:** Kategori başına sonuç, düzeltmesiz geçme oranı, token kullanımı, model ve effort (K-048). Ekrana ve `eval-report/report.md` dosyasına yazılır, dosya Git'e girmez.
