@@ -93,7 +93,8 @@ func readCampaign(ctx context.Context, db querier, id string, lock bool) (app.Ca
 
 func (s *Store) Campaigns(ctx context.Context) ([]app.CampaignSummary, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, created_at, request, status FROM campaigns ORDER BY created_at DESC, id LIMIT 50`)
+		SELECT id::text, created_at, request, status, audience_total
+		FROM campaigns ORDER BY created_at DESC, id LIMIT 50`)
 	if err != nil {
 		return nil, err
 	}

@@ -45,6 +45,14 @@ var reasonMessages = map[app.Reason]string{
 	app.ReasonInterrupted:    "Sunucu kapandığı için hazırlık yarıda kaldı. Yeniden deneyin.",
 }
 
+// messageReasons say why a message was not sent, or why its result is unknown.
+var messageReasons = map[app.MessageReason]string{
+	app.ReasonNoConsent:      "İzin geri çekildi",
+	app.ReasonRejected:       "Provider reddetti",
+	app.ReasonAttemptsUsedUp: "Deneme hakkı bitti",
+	app.ReasonExpired:        "Deneme süresi doldu",
+}
+
 // unsupportedMessages explain why a part of the request stopped the campaign.
 var unsupportedMessages = map[domain.UnsupportedReason]string{
 	domain.UnsupportedCriterion: "Bu kriter desteklenmiyor. Kitle; şehir, sepete ekleme, satın alma, toplam harcama ve kayıt tarihiyle seçilebilir.",

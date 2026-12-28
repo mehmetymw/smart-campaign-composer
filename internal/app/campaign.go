@@ -85,6 +85,8 @@ type CampaignSummary struct {
 	CreatedAt time.Time
 	Request   string
 	Status    Status
+	// AudienceTotal is nil until the rule is ready.
+	AudienceTotal *int
 }
 
 var (

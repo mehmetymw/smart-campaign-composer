@@ -32,17 +32,31 @@ const (
 	ReasonExpired        MessageReason = "expired"
 )
 
-// Stats counts the messages of a campaign by channel and status.
-type Stats map[domain.Channel]map[MessageStatus]int
+// Stats shows how the sending of a campaign is going on each of its channels.
+type Stats map[domain.Channel]*ChannelStats
+
+type ChannelStats struct {
+	Messages map[MessageStatus]int
+	// Reasons splits the messages that were not sent by status and reason.
+	Reasons []ReasonCount
+	// Pause is how long the channel still has to wait after a 429. It holds for all campaigns.
+	Pause time.Duration
+}
+
+type ReasonCount struct {
+	Status MessageStatus
+	Reason MessageReason
+	Count  int
+}
 
 // Finished reports whether every message has reached its final status.
 func (s Stats) Finished() bool {
 	total := 0
-	for _, counts := range s {
-		if counts[Pending]+counts[Sending] > 0 {
+	for _, channel := range s {
+		if channel.Messages[Pending]+channel.Messages[Sending] > 0 {
 			return false
 		}
-		for _, n := range counts {
+		for _, n := range channel.Messages {
 			total += n
 		}
 	}

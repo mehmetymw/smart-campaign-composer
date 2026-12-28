@@ -244,21 +244,40 @@ func (s *Store) Stats(ctx context.Context, id string) (app.Stats, error) {
 	stats := app.Stats{}
 	if campaign.Preview != nil {
 		for _, channel := range campaign.Preview.Channels {
-			stats[channel] = map[app.MessageStatus]int{}
+			stats[channel] = &app.ChannelStats{Messages: map[app.MessageStatus]int{}}
 		}
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT channel, status, count(*) FROM messages WHERE campaign_id = $1 GROUP BY channel, status`, campaign.ID)
+		SELECT channel, status, coalesce(reason, ''), count(*) FROM messages
+		WHERE campaign_id = $1 GROUP BY channel, status, reason ORDER BY channel, status, reason`, campaign.ID)
 	if err != nil {
 		return nil, err
 	}
 	var (
 		channel domain.Channel
 		status  app.MessageStatus
+		reason  app.MessageReason
 		n       int
 	)
-	_, err = pgx.ForEachRow(rows, []any{&channel, &status, &n}, func() error {
-		stats[channel][status] = n
+	_, err = pgx.ForEachRow(rows, []any{&channel, &status, &reason, &n}, func() error {
+		stats[channel].Messages[status] += n
+		if reason != "" {
+			stats[channel].Reasons = append(stats[channel].Reasons, app.ReasonCount{Status: status, Reason: reason, Count: n})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	rows, err = s.pool.Query(ctx, `SELECT channel, paused_until - now() FROM send_slots WHERE paused_until > now()`)
+	if err != nil {
+		return nil, err
+	}
+	var pause time.Duration
+	_, err = pgx.ForEachRow(rows, []any{&channel, &pause}, func() error {
+		if stats[channel] != nil {
+			stats[channel].Pause = pause
+		}
 		return nil
 	})
 	return stats, err

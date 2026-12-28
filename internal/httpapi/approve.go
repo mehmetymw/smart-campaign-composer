@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 
@@ -51,13 +52,24 @@ type statsResponse struct {
 }
 
 type channelStatsResponse struct {
-	Channel   string `json:"channel"`
-	Pending   int    `json:"pending"`
-	Sending   int    `json:"sending"`
-	Sent      int    `json:"sent"`
-	Failed    int    `json:"failed"`
-	Skipped   int    `json:"skipped"`
-	Uncertain int    `json:"uncertain"`
+	Channel   string           `json:"channel"`
+	Pending   int              `json:"pending"`
+	Sending   int              `json:"sending"`
+	Sent      int              `json:"sent"`
+	Failed    int              `json:"failed"`
+	Skipped   int              `json:"skipped"`
+	Uncertain int              `json:"uncertain"`
+	Reasons   []reasonResponse `json:"reasons"`
+	// PausedSeconds is how long the channel still waits after a 429, or 0.
+	PausedSeconds int `json:"paused_seconds"`
+}
+
+// reasonResponse says why messages have ended with this status.
+type reasonResponse struct {
+	Status  string `json:"status"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+	Count   int    `json:"count"`
 }
 
 func getStats(campaigns *app.Campaigns) http.HandlerFunc {
@@ -74,11 +86,18 @@ func getStats(campaigns *app.Campaigns) http.HandlerFunc {
 		response := statsResponse{Finished: stats.Finished(), Channels: []channelStatsResponse{}}
 		channels := slices.DeleteFunc(domain.Channels(), func(c domain.Channel) bool { return stats[c] == nil })
 		for _, channel := range channels {
-			counts := stats[channel]
+			counts := stats[channel].Messages
+			reasons := []reasonResponse{}
+			for _, r := range stats[channel].Reasons {
+				reasons = append(reasons, reasonResponse{
+					Status: string(r.Status), Reason: string(r.Reason), Message: messageReasons[r.Reason], Count: r.Count,
+				})
+			}
 			response.Channels = append(response.Channels, channelStatsResponse{
 				Channel: string(channel),
 				Pending: counts[app.Pending], Sending: counts[app.Sending], Sent: counts[app.Sent],
 				Failed: counts[app.SendFailed], Skipped: counts[app.Skipped], Uncertain: counts[app.Uncertain],
+				Reasons: reasons, PausedSeconds: int(math.Ceil(stats[channel].Pause.Seconds())),
 			})
 		}
 		writeJSON(w, http.StatusOK, response)

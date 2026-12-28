@@ -72,6 +72,8 @@ type summaryResponse struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Request   string     `json:"request"`
 	Status    app.Status `json:"status"`
+	// AudienceTotal is null until the rule is ready.
+	AudienceTotal *int `json:"audience_total"`
 }
 
 func createCampaign(campaigns *app.Campaigns) http.HandlerFunc {
