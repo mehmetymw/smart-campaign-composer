@@ -107,7 +107,7 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 **Neden:** Sessiz geçişte pazarlamacı mock içeriği gerçek LLM çıktısı sanıp onaylayabilir.
 
 ## K-017 Kampanya iptali ertelendi
-2026-12-27 · Geçerli
+2026-12-27 · K-058 ile değişti
 
 **Karar:** İptal şu an kapsam dışı, temel akış bitince vakit kalırsa eklenir. Mesaj durumları bunu zorlaştırmayacak şekilde tasarlanır.
 **Neden:** Öncelik temel akışta.
@@ -394,3 +394,9 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 
 **Karar:** Eval kuralı ve içeriği API ile aynı kodla hazırlatır, sonucu veritabanından okur. LLM'e ulaşılamayan çalışma başarısız değil ölçülememiş sayılır, ama eval'in geçmesini engeller.
 **Neden:** Prompt'u ayrıca çağıran bir eval, düzeltme isteğini ve doğrulamayı atlar ve pazarlamacının gördüğünden farklı bir şey ölçerdi. API hatası LLM'in doğruluğu hakkında bir şey söylemez, ama eksik ölçüm de geçmiş sayılamaz.
+
+## K-058 Kampanya iptali kapsam dışı
+2026-12-28 · Geçerli, K-017'nin yerine
+
+**Karar:** Kampanya iptali eklenmeyecek.
+**Neden:** K-017 kararı temel akışın bitmesine bırakmıştı. Akış bitti ve kullanıcı iptalin kapsam dışı kalmasına karar verdi.

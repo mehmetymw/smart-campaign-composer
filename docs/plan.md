@@ -112,7 +112,7 @@ Birbirine bağlı parçalar aynı oturumda yapılır. Context dolmaya başlarsa 
 - **Bitti:** Rapor K-048'deki eşikleri karşılar. `make eval` ücretlidir.
 - **Testler:** eval altyapısı mock ile. Vakaları ve beklenen kuralları da kullanıcı onaylar.
 
-Kampanya iptali (K-017) plana dahil değildir, sonunda ayrıca konuşulur.
+Kampanya iptali kapsam dışıdır (K-058).
 
 ## README komutları
 

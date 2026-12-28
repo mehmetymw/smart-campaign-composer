@@ -131,7 +131,7 @@ Beklenen sonuç:
 - Çoklu dil desteği: arayüz çevirisi, aynı kampanyayı birden fazla dilde üretme, kullanıcının diline göre ayrı içerik gönderme
 - Login ve roller
 - Teslim raporu (provider kabul ettikten sonra mesajın ulaşıp ulaşmadığı)
-- Kampanya iptali. Temel akış bitince vakit kalırsa eklenir, mesaj durumları bunu zorlaştırmayacak şekilde tasarlanır.
+- Kampanya iptali (K-058).
 
 ## 13. Bilinen sınırlar
 
