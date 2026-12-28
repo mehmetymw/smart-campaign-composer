@@ -243,7 +243,10 @@ func (c *Campaigns) writeRule(ctx context.Context, request string) (domain.Rule,
 			return rule, nil
 		}
 		if correction != nil {
-			return domain.Rule{}, &preparationError{status: Failed, reason: ReasonInvalidRule, err: err}
+			// The error can quote the request, which must not get into the log.
+			return domain.Rule{}, &preparationError{
+				status: Failed, reason: ReasonInvalidRule, err: errors.New("the corrected rule is not valid either"),
+			}
 		}
 		correction = &Correction{Answer: string(raw), Err: err}
 	}
