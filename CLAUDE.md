@@ -7,7 +7,42 @@ Doğal dille yazılan kampanya isteğini kitleye ve SMS/e-posta içeriğine çev
 - [docs/requirements.md](docs/requirements.md): sistemin ne yapacağı. Bir davranıştan emin değilsen önce buraya bak.
 - [docs/architecture.md](docs/architecture.md): sistemin nasıl çalıştığı. Kod yazmadan önce ilgili bölümü oku.
 - [DECISIONS.md](DECISIONS.md): kararlar ve nedenleri. Bir tasarımı değiştirmeden önce ilgili kararı oku.
-- [docs/plan.md](docs/plan.md): kod yazma sırası ve nerede kalındığı. Kod yazmaya buradan başla.
+- [docs/plan.md](docs/plan.md): kodun hangi sırayla yazıldığı. Bütün parçalar bitti.
+
+## Komutlar
+
+| İş | `make` | Docker |
+|---|---|---|
+| Çalıştırma | yok | `docker compose up --build` |
+| Bütün testler | `make test` | `docker compose -f compose.test.yaml run --rm --build test` |
+| Test ortamını kapatma | yok | `docker compose -f compose.test.yaml down` |
+| Eval | `make eval` | `docker compose -f compose.test.yaml run --rm --build eval` |
+
+Eval gerçek LLM'i çağırır ve ücretlidir. Kullanıcıya sormadan çalıştırma.
+
+## Mimari
+
+`cmd/` altındaki her klasör ayrı bir programdır:
+
+- `api`: HTTP API ve LLM çağrıları
+- `worker`: kuyruktaki mesajları gönderir
+- `mockprovider`: SMS ve e-posta provider'ını taklit eder
+- `setup`: migration ve seed'i çalıştırıp biter
+- `eval`: gerçek LLM'in doğruluğunu ölçer
+
+`internal/` paketleri:
+
+- `domain`: kural, içerik ve yeniden deneme kuralları, saf fonksiyonlar
+- `app`: akışlar ve dış bağımlılıkların interface'leri
+- `postgres`: migration, seed, sorgular ve kuyruk
+- `llm`: Anthropic istemcisi, mock LLM ve prompt'lar
+- `provider`: mesaj provider'ının HTTP istemcisi
+- `httpapi`: API uçları, SSE ve kullanıcıya gösterilen Türkçe metinler
+- `eval`: eval vakaları, karşılaştırma ve rapor
+- `mockprovider`: mock provider'ın kodu
+- `openfiles`: süreci çok sayıda bağlantıya hazırlar
+
+Vue arayüzü `web/` altındadır. Hangi paketin hangisini import edebildiği mimari belgesinin 2. bölümündedir.
 
 ## Çalışma kuralları
 
