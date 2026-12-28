@@ -180,12 +180,28 @@ func TestWorkersShareTheRateLimit(t *testing.T) {
 
 // GON-8, K-041: one 429 stops the channel for all workers, also for messages that have their slot
 // already. It is no attempt, and the other channel goes on.
+//
+// The database measures the pause, and in Docker its clock can jump by seconds. A run in which that
+// happens says nothing about the pause, so it is repeated. A run that fails is not.
 func TestThrottledChannelPausesForAllWorkers(t *testing.T) {
+	for range 3 {
+		steady := false
+		t.Run("run", func(t *testing.T) { steady = throttleSMS(t) })
+		if steady || t.Failed() {
+			return
+		}
+	}
+	t.Fatal("the clock jumped in every run")
+}
+
+// throttleSMS reports false if the clock jumped, and then has not checked the times.
+func throttleSMS(t *testing.T) (steady bool) {
 	const (
 		pause = 2 * time.Second
 		// Requests may still arrive until the worker has read the answer and stored the pause.
 		notice = 200 * time.Millisecond
 	)
+	started := time.Now()
 	pool := postgrestest.New(t)
 	queueMessages(t, pool, 150, 250)
 	arrivals := &arrivals{}
@@ -210,6 +226,10 @@ func TestThrottledChannelPausesForAllWorkers(t *testing.T) {
 	if throttledAt.Load() == nil {
 		t.Fatal("no request got 429")
 	}
+	if jump := clockJump(started); jump.Abs() > 10*time.Millisecond {
+		t.Logf("the clock jumped by %v", jump)
+		return false
+	}
 	during := func(channel string) (n int) {
 		for _, at := range arrivals.of(channel) {
 			if after := at.Sub(*throttledAt.Load()); after > notice && after < pause {
@@ -227,6 +247,14 @@ func TestThrottledChannelPausesForAllWorkers(t *testing.T) {
 	for _, channel := range []string{"sms", "email"} {
 		expectWithinLimit(t, channel, arrivals.of(channel))
 	}
+	return true
+}
+
+// clockJump returns how much more time has passed since start on the wall clock, which the
+// database uses too, than on the steady clock of this process.
+func clockJump(start time.Time) time.Duration {
+	now := time.Now()
+	return now.Round(0).Sub(start.Round(0)) - now.Sub(start) // Round(0) leaves the steady clock out
 }
 
 // arrivals records when requests reach the provider.
