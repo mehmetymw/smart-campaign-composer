@@ -7,6 +7,25 @@ Pazarlamacının doğal dille yazdığı kampanya isteğini hedef kitleye ve SMS
 - [Kararlar ve nedenleri](DECISIONS.md)
 - [Kod yazma planı](docs/plan.md)
 
+## Mimari
+
+| Süreç | İşi |
+|---|---|
+| `web` | Vue arayüzünü sunar, `/api` isteklerini `api`'ye iletir |
+| `api` | LLM'i çağırır, çıktısını doğrular, onayı alır, durumu gösterir |
+| `worker` | Onaylanan mesajları kuyruktan alıp gönderir |
+| `mockprovider` | SMS ve e-posta gönderimini taklit eder |
+| `db` | PostgreSQL: hem veri hem kuyruk. Tabloları ve seed'i açılışta `setup` kurar |
+
+- **Bir isteğin yolu:** `api` isteği LLM'e verir, önce kitle kuralını sonra içeriği alır ve taslağı gösterir. Pazarlamacı onaylayınca kitle sabitlenir ve her mesaj kuyruğa bir satır olarak yazılır. `worker` mesajları `mockprovider`'a gönderip sonucu aynı satıra yazar, arayüz sayıları saniyede bir yeniler.
+- **LLM çıktısı:** İstek metni de LLM çıktısı da güvenilmeyen girdidir. Kural, şemaya bağlı JSON olarak alınır ve backend onu baştan doğrular. LLM çıktısı SQL olarak çalışmaz: SQL parçaları kodda sabittir, kuraldaki değerler yalnızca parametre olur.
+- **İçerik neden JSON değil:** Case yapılandırılmış (JSON) çıktı istiyor, kural böyle alınıyor. İçerikte ise bilerek etiketli düz metin (`<sms>...</sms>`) seçildi, çünkü şemaya bağlı JSON büyük parçalarla geliyor ve metnin ekrana akmasına uymuyor (K-042). Backend etiketlerin tam ve sıralı olduğunu, boş metni, uzunluğu, değişkenleri ve indirim oranını denetler. Geçersiz içerik bir kez düzelttirilir, yine geçersizse pazarlamacı düzeltmeden onaylanamaz.
+- **Çift gönderim:** Bir mesajın bütün denemeleri aynı idempotency key'i taşır, provider aynı key'i ikinci kez göndermez (K-002, K-039).
+- **Hız sınırı:** Bütün worker'lar her istekten önce veritabanındaki ortak satırdan sıra alır. Kanal başına saniyede 90 sıra verilir, 100 istek sınırına pay kalır (K-040).
+- **429:** Bütün kanal `Retry-After` kadar durur ve bu istek deneme sayılmaz (K-041).
+
+Ayrıntılar [mimari belgesinde](docs/architecture.md), nedenler [kararlarda](DECISIONS.md).
+
 ## Kullanım
 
 Windows PowerShell'de `curl` yerine `curl.exe` yazın.
@@ -99,3 +118,7 @@ En eski bekleyen mesajın yaşı sürekli artıyorsa worker durmuş veya kanal 4
 - Provider 1 saatten uzun bir `Retry-After` verirse 1 saat sayılır. Böylece tek bir bozuk yanıt kanalı süresiz durduramaz.
 - API key varken kampanya isteğinin metni Anthropic'e gönderilir ve varsayılan model (Claude Opus 5.6) gereği orada 30 gün saklanır. Kullanıcı verisi gönderilmez, istek metnine kişisel veri yazılmamalıdır.
 - Sistem tek API süreciyle çalışır, çünkü üretilmekte olan içerik o sürecin belleğinde tutulur. Worker sayısı artırılabilir.
+- Veritabanı saati ileri atlarsa 429 sonrası bekleme erken bitebilir, çünkü beklemenin bitişi bu saate göre tutulur. Provider yine 429 dönerse kanal yeniden durur.
+- Gerçek LLM bazen istekte olmayan bir koşul yazabilir. Eval'de "sepetine hiç ürün eklememiş" kitlesine "ilk alışverişin için" dedi, oysa bu kişiler daha önce alışveriş yapmış olabilir. Eval üslubu ölçmez ve bunu yakalamadı. Pazarlamacı metni onaydan önce görüp düzenleyebilir.
+- Anthropic API'sinin hata mesajı loga olduğu gibi yazılır ve istekten alıntı içerebilir.
+- Kapsam dışı bırakılanlar: kampanya iptali, zamanlanmış gönderim, A/B testi, CI.
