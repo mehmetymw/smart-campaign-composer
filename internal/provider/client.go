@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
 )
@@ -26,17 +28,18 @@ const (
 
 // Client implements app.Provider.
 type Client struct {
-	url  string
-	http *http.Client
+	url     string
+	http    *http.Client
+	metrics metrics
 }
 
 // NewClient takes the base address of the provider.
-func NewClient(url string) *Client {
+func NewClient(url string, registerer prometheus.Registerer) *Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	// A reused connection may just have been closed by the provider. Then net/http either repeats
 	// the request on its own or fails in a way that leaves the outcome unknown.
 	transport.DisableKeepAlives = true
-	return &Client{url: url, http: &http.Client{
+	return &Client{url: url, metrics: newMetrics(registerer), http: &http.Client{
 		Timeout:   requestTimeout,
 		Transport: transport,
 		// A redirect would be a second request.
@@ -52,6 +55,12 @@ type messageRequest struct {
 }
 
 func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Answer, error) {
+	answer, err := c.send(ctx, d)
+	c.metrics.count(d, answer)
+	return answer, err
+}
+
+func (c *Client) send(ctx context.Context, d app.Delivery) (app.Answer, error) {
 	payload, err := json.Marshal(messageRequest{
 		Channel: d.Message.Channel, To: d.Address, Subject: d.Message.Subject, Body: d.Message.Body,
 	})
@@ -69,6 +78,7 @@ func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Answer, error) {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Idempotency-Key", d.Key)
+	started := time.Now()
 	response, err := c.http.Do(request)
 	if err != nil && !connected {
 		return app.Answer{Outcome: app.OutcomeTemporary}, err
@@ -77,6 +87,7 @@ func (c *Client) Send(ctx context.Context, d app.Delivery) (app.Answer, error) {
 		return app.Answer{Outcome: app.OutcomeUnknown}, err
 	}
 	defer response.Body.Close()
+	c.metrics.responseTime.WithLabelValues(string(d.Message.Channel)).Observe(time.Since(started).Seconds())
 
 	code := response.StatusCode
 	if code >= 200 && code < 300 {

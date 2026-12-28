@@ -7,13 +7,19 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"smart-campaign-composer/internal/app"
 )
 
-// NewHandler returns the API routes. ping checks that the database answers.
-func NewHandler(campaigns *app.Campaigns, ping func(context.Context) error) http.Handler {
+// NewHandler returns the API routes. ping checks that the database answers. The metrics are those
+// in the registry and the state of the queue.
+func NewHandler(campaigns *app.Campaigns, ping func(context.Context) error, registry *prometheus.Registry) http.Handler {
+	registry.MustRegister(queueCollector{campaigns})
 	mux := http.NewServeMux()
-	mux.Handle("/health/", NewHealthHandler(ping))
+	monitoring := NewMonitoringHandler(ping, registry)
+	mux.Handle("/health/", monitoring)
+	mux.Handle("/metrics", monitoring)
 	mux.HandleFunc("GET /api/config", getConfig(campaigns))
 	mux.HandleFunc("POST /api/campaigns", createCampaign(campaigns))
 	mux.HandleFunc("GET /api/campaigns", listCampaigns(campaigns))

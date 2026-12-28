@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/domain"
@@ -36,23 +38,26 @@ var (
 )
 
 // New returns the real LLM if there is an API key and the mock if there is none.
-func New(apiKey, model string) app.LLM {
+func New(apiKey, model string, registerer prometheus.Registerer) app.LLM {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
+		// The mock calls no LLM, so the metrics are there but stay at zero.
+		newMetrics(registerer)
 		return Mock{Pause: mockPause}
 	}
-	return NewAnthropic(apiKey, model)
+	return NewAnthropic(apiKey, model, registerer)
 }
 
 // Anthropic writes rules and content with a Claude model. It has no tools and never sees user
 // data.
 type Anthropic struct {
-	client anthropic.Client
-	model  string
+	client  anthropic.Client
+	model   string
+	metrics metrics
 }
 
 // NewAnthropic uses the default model if model is empty.
-func NewAnthropic(apiKey, model string, options ...option.RequestOption) *Anthropic {
+func NewAnthropic(apiKey, model string, registerer prometheus.Registerer, options ...option.RequestOption) *Anthropic {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		model = defaultModel
@@ -61,7 +66,7 @@ func NewAnthropic(apiKey, model string, options ...option.RequestOption) *Anthro
 	options = append([]option.RequestOption{
 		option.WithoutEnvironmentDefaults(), option.WithAPIKey(apiKey),
 	}, options...)
-	return &Anthropic{client: anthropic.NewClient(options...), model: model}
+	return &Anthropic{client: anthropic.NewClient(options...), model: model, metrics: newMetrics(registerer)}
 }
 
 func (a *Anthropic) Name() string { return a.model }
@@ -69,7 +74,7 @@ func (a *Anthropic) Name() string { return a.model }
 func (*Anthropic) Examples() []string { return nil }
 
 func (a *Anthropic) GenerateRule(ctx context.Context, request string, correction *app.Correction) ([]byte, error) {
-	text, err := a.ask(ctx, "rule", rulePrompt, request, correction, anthropic.OutputConfigParam{
+	text, err := a.ask(ctx, callRule, rulePrompt, request, correction, anthropic.OutputConfigParam{
 		Effort: effort,
 		Format: anthropic.JSONOutputFormatParam{Schema: ruleSchema},
 	}, nil)
@@ -79,7 +84,7 @@ func (a *Anthropic) GenerateRule(ctx context.Context, request string, correction
 func (a *Anthropic) GenerateContent(ctx context.Context, request string, channels []domain.Channel,
 	correction *app.Correction, show func(domain.Content)) (domain.Content, string, error) {
 	system := contentPrompt + contentFormat(channels)
-	answer, err := a.ask(ctx, "content", system, request, correction, anthropic.OutputConfigParam{Effort: effort},
+	answer, err := a.ask(ctx, callContent, system, request, correction, anthropic.OutputConfigParam{Effort: effort},
 		func(text string) { show(partialContent(text, channels)) })
 	if err != nil {
 		return domain.Content{}, "", err
@@ -146,11 +151,13 @@ func answerText(message *anthropic.Message) string {
 func (a *Anthropic) send(ctx context.Context, call string, params anthropic.MessageNewParams, show func(string)) (*anthropic.Message, error) {
 	var message *anthropic.Message
 	var err error
+	started := time.Now()
 	if show == nil {
 		message, err = a.client.Messages.New(ctx, params)
 	} else {
 		message, err = a.stream(ctx, params, show)
 	}
+	a.metrics.record(call, time.Since(started), message, err)
 	if err != nil {
 		return nil, err
 	}

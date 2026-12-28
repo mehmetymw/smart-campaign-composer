@@ -131,6 +131,7 @@ type Store interface {
 	// Other channels also mean new audience counts.
 	EditDraft(ctx context.Context, id string, version int, now time.Time, edit func(Campaign) (Campaign, error)) (Campaign, error)
 	Stats(ctx context.Context, id string) (Stats, error)
+	Queue(ctx context.Context) (Queue, error)
 	// EndPreparation marks the campaign as stopped or failed. The rule is nil unless it is what
 	// stopped the campaign.
 	EndPreparation(ctx context.Context, p Preparation, status Status, reason Reason, rule *domain.Rule) error

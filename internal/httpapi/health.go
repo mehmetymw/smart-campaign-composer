@@ -5,15 +5,21 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 const readyTimeout = time.Second
 
-// NewHealthHandler tells separately whether the process runs and whether the database answers.
-func NewHealthHandler(ping func(context.Context) error) http.Handler {
+// NewMonitoringHandler tells separately whether the process runs and whether the database answers.
+// It also serves the metrics.
+func NewMonitoringHandler(ping func(context.Context) error, metrics prometheus.Gatherer) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", live)
 	mux.HandleFunc("GET /health/ready", ready(ping))
+	// Without the database, the metrics from memory are still there.
+	mux.Handle("GET /metrics", promhttp.HandlerFor(metrics, promhttp.HandlerOpts{ErrorHandling: promhttp.ContinueOnError}))
 	return mux
 }
 

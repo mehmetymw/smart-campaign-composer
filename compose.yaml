@@ -53,6 +53,9 @@ services:
     restart: unless-stopped
     # Longer than the 10 second timeout of a request to the provider.
     stop_grace_period: 15s
+    ports:
+      # Docker picks the port, so that several workers can run.
+      - "127.0.0.1::9100"
     depends_on:
       setup:
         condition: service_completed_successfully

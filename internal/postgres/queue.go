@@ -282,3 +282,34 @@ func (s *Store) Stats(ctx context.Context, id string) (app.Stats, error) {
 	})
 	return stats, err
 }
+
+// Queue counts a message as waiting under the same condition as claimMessages, but also if its
+// channel is paused.
+func (s *Store) Queue(ctx context.Context) (app.Queue, error) {
+	queue := app.Queue{}
+	for _, channel := range domain.Channels() {
+		queue[channel] = app.ChannelQueue{Messages: map[app.MessageStatus]int{}}
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT channel, status, count(*),
+		       coalesce(now() - min(available_at) FILTER (
+		           WHERE status IN ('pending', 'sending') AND available_at <= now()), '0')
+		FROM messages GROUP BY channel, status`)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		channel domain.Channel
+		status  app.MessageStatus
+		n       int
+		waiting time.Duration
+	)
+	_, err = pgx.ForEachRow(rows, []any{&channel, &status, &n, &waiting}, func() error {
+		state := queue[channel]
+		state.Messages[status] = n
+		state.OldestWaiting = max(state.OldestWaiting, waiting)
+		queue[channel] = state
+		return nil
+	})
+	return queue, err
+}

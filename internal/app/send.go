@@ -63,6 +63,15 @@ func (s Stats) Finished() bool {
 	return total > 0
 }
 
+// Queue is the state of the sending queue over all campaigns.
+type Queue map[domain.Channel]ChannelQueue
+
+type ChannelQueue struct {
+	Messages map[MessageStatus]int
+	// OldestWaiting is how long the first message in line could have been taken by a worker.
+	OldestWaiting time.Duration
+}
+
 // ErrClaimLost means that another worker has taken over the message.
 var ErrClaimLost = errors.New("message was taken over by another worker")
 
@@ -137,7 +146,9 @@ type Answer struct {
 // Delivery is a request to the message provider.
 type Delivery struct {
 	// Key is the same for every attempt to send the message.
-	Key     string
+	Key string
+	// Attempt is 1 for the first one. The provider does not get to see it.
+	Attempt int
 	Address string
 	Message domain.Message
 }
@@ -205,6 +216,7 @@ func waitUntil(ctx context.Context, at time.Time) bool {
 func (s *Sender) attempt(ctx context.Context, m QueuedMessage, attempts domain.Attempts) error {
 	answer, err := s.provider.Send(ctx, Delivery{
 		Key:     m.ID,
+		Attempt: attempts.Count,
 		Address: m.Address,
 		Message: m.Template.Personalize(m.FirstName, m.Salutation),
 	})

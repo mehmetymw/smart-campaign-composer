@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"smart-campaign-composer/internal/app"
 	"smart-campaign-composer/internal/httpapi"
@@ -41,11 +42,12 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
-	model := llm.New(os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("LLM_MODEL"))
+	registry := prometheus.NewRegistry()
+	model := llm.New(os.Getenv("ANTHROPIC_API_KEY"), os.Getenv("LLM_MODEL"), registry)
 	campaigns := app.NewCampaigns(postgres.NewStore(pool), model, time.Now)
 	server := &http.Server{
 		Addr:              listenAddr,
-		Handler:           httpapi.NewHandler(campaigns, pool.Ping),
+		Handler:           httpapi.NewHandler(campaigns, pool.Ping, registry),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	// The preparations have to end first, because browsers stay connected to follow them.

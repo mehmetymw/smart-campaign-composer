@@ -108,3 +108,7 @@ func (c *Campaigns) WithdrawConsent(ctx context.Context, userID int64, channel d
 func (c *Campaigns) Stats(ctx context.Context, id string) (Stats, error) {
 	return c.store.Stats(ctx, id)
 }
+
+func (c *Campaigns) Queue(ctx context.Context) (Queue, error) {
+	return c.store.Queue(ctx)
+}
