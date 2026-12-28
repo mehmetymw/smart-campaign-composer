@@ -116,3 +116,17 @@ func countAudience(ctx context.Context, db querier, rule domain.Rule, channels [
 		FROM users u WHERE `+segment, q.args...).Scan(&a.Total, &a.SMS, &a.Email)
 	return a, err
 }
+
+// SelectedUsers returns the ids of the users that match a rule, whatever they gave consent to.
+func (s *Store) SelectedUsers(ctx context.Context, rule domain.Rule, now time.Time) ([]int64, error) {
+	q := &query{}
+	segment, err := segmentCondition(q, rule, now)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, "SELECT u.id FROM users u WHERE "+segment+" ORDER BY u.id", q.args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}

@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +238,44 @@ func TestAudienceCounts(t *testing.T) {
 			got := audience(t, pool, `{`+c.who+`, "channels": `+c.channels+`, "unsupported": []}`)
 			if got != c.want {
 				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// Section 15: the eval compares rules, so consent must not hide a difference between them.
+func TestSelectedUsers(t *testing.T) {
+	pool := postgrestest.New(t)
+	store := postgres.NewStore(pool)
+	mustExec(t, pool, `
+		INSERT INTO users (id, phone, email, city, signed_up_at, sms_consent, email_consent)
+		OVERRIDING SYSTEM VALUE
+		SELECT id, '+90555000000' || id, id || '@example.com', city, $1::timestamptz - age, sms, email
+		FROM (VALUES
+			(4, 'İzmir', interval '14 days', false, false),
+			(2, 'İzmir', interval '14 days', true, false),
+			(3, 'İzmir', interval '14 days 1 second', true, true),
+			(1, 'Ankara', interval '1 day', true, true)
+		) AS u (id, city, age, sms, email)`, calculatedAt)
+	const (
+		izmir  = `{"type": "city", "op": "in", "values": ["İzmir"]}`
+		recent = `{"type": "signup", "op": "did", "last": {"value": 2, "unit": "week"}}`
+	)
+	for _, c := range []struct {
+		name, rule string
+		want       []int64
+		fails      bool
+	}{
+		{"criteria", `"audience": "filtered", "criteria": [` + izmir + `, ` + recent + `], "channels": ["sms"], "unsupported": []`, []int64{2, 4}, false},
+		{"everyone", `"audience": "all", "criteria": [], "channels": null, "unsupported": []`, []int64{1, 2, 3, 4}, false},
+		{"unsupported part", `"audience": "filtered", "criteria": [` + izmir + `], "channels": null, "unsupported": [{"text": "x", "reason": "vague"}]`, nil, true},
+		{"everyone with an unsupported part", `"audience": "all", "criteria": [], "channels": null, "unsupported": [{"text": "x", "reason": "schedule"}]`, nil, true},
+		{"no audience", `"audience": "unspecified", "criteria": [], "channels": null, "unsupported": []`, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := store.SelectedUsers(t.Context(), parse(t, "{"+c.rule+"}"), calculatedAt)
+			if (err != nil) != c.fails || !slices.Equal(got, c.want) {
+				t.Errorf("got users %v and error %v, want %v and an error: %v", got, err, c.want, c.fails)
 			}
 		})
 	}
