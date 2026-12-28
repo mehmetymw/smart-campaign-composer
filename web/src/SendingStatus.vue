@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import { getStats, type ApiError, type Stats } from './api'
-import { channelLabels, messageStatusLabels } from './labels'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { getStats, type ApiError, type ChannelStats, type Stats } from './api'
+import { channelLabels, formatNumber, formatSeconds, messageStatusLabels, type MessageStatus } from './labels'
 
 const props = defineProps<{ id: string }>()
 
@@ -26,6 +26,25 @@ async function load() {
   if (again && !closed) timer = setTimeout(load, pollInterval)
 }
 
+const remaining = (c: ChannelStats) => c.pending + c.sending
+const finished = (c: ChannelStats) => c.sent + c.failed + c.skipped + c.uncertain
+
+const paused = computed(() => stats.value?.channels.filter((c) => c.paused_seconds > 0 && remaining(c) > 0))
+
+/** The reasons for a status, with the count of each channel. */
+function reasonsFor(status: MessageStatus) {
+  // Messages are only skipped for one reason, and the label of the status names it already.
+  if (status === 'skipped') return []
+  const channels = stats.value!.channels
+  const all = channels.flatMap((c) => c.reasons).filter((r) => r.status === status)
+  const messages = new Map(all.map((r) => [r.reason, r.message]))
+  return [...messages].map(([reason, message]) => ({
+    reason,
+    message,
+    counts: channels.map((c) => c.reasons.find((r) => r.status === status && r.reason === reason)?.count ?? 0),
+  }))
+}
+
 onMounted(load)
 onUnmounted(() => {
   closed = true
@@ -35,10 +54,33 @@ onUnmounted(() => {
 
 <template>
   <section>
-    <h2>Gönderim</h2>
+    <div class="sending-head">
+      <h2>Gönderim</h2>
+      <span v-if="stats" class="badge" :class="stats.finished ? 'finished' : 'sending'">
+        {{ stats.finished ? 'Tamamlandı' : 'Gönderiliyor' }}
+      </span>
+    </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <template v-if="stats">
-      <p>{{ stats.finished ? 'Tamamlandı.' : 'Gönderiliyor…' }}</p>
+      <p v-for="c in paused" :key="c.channel" class="notice">
+        {{ channelLabels[c.channel] }} gönderimi bekliyor: provider çok fazla istek aldığını bildirdi.
+        <strong>{{ formatSeconds(c.paused_seconds) }}</strong> sonra devam eder.
+      </p>
+      <div v-for="c in stats.channels" :key="c.channel" class="progress">
+        <p>
+          <span>{{ channelLabels[c.channel] }}</span>
+          <span>{{ formatNumber(finished(c)) }} / {{ formatNumber(finished(c) + remaining(c)) }} bitti</span>
+        </p>
+        <div class="bar" aria-hidden="true">
+          <i
+            v-for="status in ['sent', 'failed', 'skipped', 'uncertain'] as const"
+            :key="status"
+            :class="status"
+            :style="{ flexGrow: c[status] }"
+          />
+          <i :style="{ flexGrow: remaining(c) }" />
+        </div>
+      </div>
       <table>
         <thead>
           <tr>
@@ -47,10 +89,16 @@ onUnmounted(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(label, status) in messageStatusLabels" :key="status">
-            <th scope="row">{{ label }}</th>
-            <td v-for="c in stats.channels" :key="c.channel">{{ c[status] }}</td>
-          </tr>
+          <template v-for="(label, status) in messageStatusLabels" :key="status">
+            <tr>
+              <th scope="row"><i class="dot" :class="status" />{{ label }}</th>
+              <td v-for="c in stats.channels" :key="c.channel">{{ formatNumber(c[status]) }}</td>
+            </tr>
+            <tr v-for="r in reasonsFor(status)" :key="r.reason" class="reason">
+              <th scope="row">{{ r.message }}</th>
+              <td v-for="(count, i) in r.counts" :key="i">{{ formatNumber(count) }}</td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </template>

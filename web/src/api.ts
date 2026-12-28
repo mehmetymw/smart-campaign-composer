@@ -12,6 +12,8 @@ export interface CampaignSummary {
   created_at: string
   request: string
   status: Status
+  /** Null until the rule is ready. */
+  audience_total: number | null
 }
 
 export interface ChannelStats {
@@ -22,6 +24,10 @@ export interface ChannelStats {
   failed: number
   skipped: number
   uncertain: number
+  /** Why messages have ended with a status other than sent. */
+  reasons: { status: 'failed' | 'skipped' | 'uncertain'; reason: string; message: string; count: number }[]
+  /** How long the channel still waits because the provider has asked for it, or 0. */
+  paused_seconds: number
 }
 
 export interface Stats {
@@ -29,7 +35,7 @@ export interface Stats {
   channels: ChannelStats[]
 }
 
-export interface Campaign extends CampaignSummary {
+export interface Campaign extends Omit<CampaignSummary, 'audience_total'> {
   message?: string
   /** Parts of the request that stopped the campaign. */
   unsupported: { text: string; message: string }[]

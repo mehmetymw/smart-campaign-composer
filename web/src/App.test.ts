@@ -1,7 +1,12 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Campaign, Channel, Config, Content, Stats } from './api'
+import type { Campaign, CampaignSummary, Channel, ChannelStats, Config, Content, Stats, Status } from './api'
 import App from './App.vue'
+
+// The page shows the time of the reader. This runs before the imports, which already read the zone.
+vi.hoisted(() => {
+  process.env.TZ = 'Europe/Istanbul'
+})
 
 const example = 'Örnek istek: %30 indirim'
 const mockConfig: Config = { mock: true, examples: [example, 'Başka bir örnek'], max_request_length: 2000 }
@@ -35,7 +40,11 @@ const rewriting: Campaign = { ...preparing, preview: draft.preview }
 const failed: Campaign = { ...rewriting, status: 'failed', can_prepare: true, message: 'İçerik hazırlanamadı.' }
 const approved: Campaign = { ...draft, status: 'approved', can_prepare: false }
 
-const none = { pending: 0, sending: 0, sent: 0, failed: 0, skipped: 0, uncertain: 0 }
+/** The campaign as it is in the list. */
+const inList = ({ id, created_at, request, status, preview }: Campaign): CampaignSummary =>
+  ({ id, created_at, request, status, audience_total: preview?.audience.total ?? null })
+
+const none = { pending: 0, sending: 0, sent: 0, failed: 0, skipped: 0, uncertain: 0, reasons: [], paused_seconds: 0 }
 const sending: Stats = {
   finished: false,
   channels: [{ ...none, channel: 'sms', pending: 340, sent: 12 }, { ...none, channel: 'email', pending: 367 }],
@@ -50,7 +59,7 @@ let server: {
   config: Config
   campaign: Campaign
   stats: Stats
-  list: () => Campaign[]
+  list: () => CampaignSummary[]
   create: () => Response
   approve: () => Response | Promise<Response>
   edit: () => Response | Promise<Response>
@@ -198,17 +207,68 @@ test('keeps asking while preparing and stops afterwards', async () => {
 
 test('list shows the final status when preparation ended before the first read', async () => {
   let listReads = 0
-  server.list = () => [listReads++ === 0 ? preparing : draft]
+  server.list = () => [inList(listReads++ === 0 ? preparing : draft)]
   const page = await open('#/campaigns/c1')
   expect(page.find('main').text()).toContain('Taslak')
   expect(page.find('aside').text()).toContain('Taslak')
+})
+
+test('list shows when a campaign was written and how many people it reaches', async () => {
+  const people = { c1: 4500, c2: 0, c3: null }
+  server.list = () => Object.entries(people).map(([id, audience_total]) => ({ ...inList(draft), id, audience_total }))
+  const page = await open('#/')
+  const details = page.findAll('aside li').map((item) => item.findAll('small').map((detail) => detail.text()))
+  // 09:30 in UTC.
+  expect(details).toEqual([['15 Oca 12:30', '4.500 kişi'], ['15 Oca 12:30', '0 kişi'], ['15 Oca 12:30']])
+})
+
+test.each<[Status, string]>([
+  ['preparing', 'Hazırlanıyor'], ['stopped', 'Durdu'], ['failed', 'Başarısız'], ['draft', 'Taslak'], ['approved', 'Onaylandı'],
+])('the label of a campaign that is %s has its text and color', async (status, label) => {
+  server.campaign = { ...draft, status }
+  server.list = () => [inList(server.campaign)]
+  const page = await open('#/campaigns/c1')
+  for (const part of ['aside', 'main .status']) {
+    const badge = page.find(`${part} .badge`)
+    expect(badge.text()).toBe(label)
+    expect(badge.classes()).toContain(status)
+  }
+})
+
+test.each(['#/', '#/campaigns/c1'])('at %s the list notices that another campaign is ready, and then stops asking', async (hash) => {
+  const other: Campaign = { ...preparing, id: 'c2' }
+  server.list = () => [inList(draft), inList(other)]
+  const page = await open(hash)
+  const labels = () => page.findAll('aside .badge').map((badge) => badge.text())
+  expect(labels()).toEqual(['Taslak', 'Hazırlanıyor'])
+
+  // Right after a read, so the next one has to come within the 2 seconds.
+  Object.assign(other, { status: 'stopped' })
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(labels()).toEqual(['Taslak', 'Durdu'])
+  const readsWhenDone = requests('/api/campaigns').length
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(requests('/api/campaigns')).toHaveLength(readsWhenDone)
+})
+
+test('the way back to the list is only there with an open campaign', async () => {
+  const page = await open('#/campaigns/c1')
+  const back = () => page.findAll('a').find((link) => link.text() === '‹ Kampanyalar')
+  expect(back()!.attributes('href')).toBe('#/')
+
+  window.history.replaceState(null, '', back()!.attributes('href'))
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(back()).toBeUndefined()
+  expect(page.find('main article').exists()).toBe(false)
+  expect(page.find('main form').exists()).toBe(true)
 })
 
 test('keeps the config error when the list arrives later', async () => {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/api/config') return Response.json({ error: 'Ayarlar okunamadı.' }, { status: 500 })
     await new Promise((resolve) => setTimeout(resolve, 100))
-    return Response.json([draft])
+    return Response.json([inList(draft)])
   })
   const page = await open('#/')
   await vi.advanceTimersByTimeAsync(100)
@@ -348,6 +408,96 @@ test('sending counts are refreshed until everything is finished', async () => {
   expect(requests('/api/campaigns/c1/stats')).toHaveLength(readsWhenDone)
 })
 
+// TKP-3
+test('a change of the counts is on the screen within 2 seconds', async () => {
+  server.campaign = approved
+  const page = await open('#/campaigns/c1')
+  for (const pending of [339, 338, 337]) {
+    server.stats = withSMS({ pending })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(cells(page)).toContain(String(pending))
+  }
+})
+
+test('shows how many messages of each channel are done, whatever their result', async () => {
+  server.campaign = approved
+  server.stats = {
+    finished: false,
+    channels: [
+      { ...none, channel: 'sms', pending: 2500, sending: 20, sent: 1000, failed: 300, skipped: 100, uncertain: 80 },
+      { ...none, channel: 'email', sent: 7 },
+    ],
+  }
+  const text = (await open('#/campaigns/c1')).find('main').text()
+  expect(text).toContain('1.480 / 4.000 bitti')
+  expect(text).toContain('7 / 7 bitti')
+})
+
+// TKP-2, TKP-6, LLM-4
+test('reasons are below failed and uncertain, each with the count of its channel, as text', async () => {
+  const html = '<img src="x" onerror="alert(1)">'
+  server.campaign = approved
+  server.stats = {
+    finished: true,
+    channels: [
+      {
+        ...none, channel: 'sms', sent: 1, failed: 5, skipped: 6, uncertain: 7,
+        reasons: [
+          { status: 'failed', reason: 'rejected', message: html, count: 2 },
+          { status: 'failed', reason: 'expired', message: 'Süre doldu', count: 3 },
+          { status: 'skipped', reason: 'no_consent', message: 'İzin yok', count: 6 },
+          { status: 'uncertain', reason: 'expired', message: 'Süre doldu', count: 7 },
+        ],
+      },
+      {
+        ...none, channel: 'email', failed: 4, uncertain: 8,
+        reasons: [
+          { status: 'failed', reason: 'expired', message: 'Süre doldu', count: 4 },
+          { status: 'uncertain', reason: 'no_consent', message: 'İzin yok', count: 8 },
+        ],
+      },
+    ],
+  }
+  const page = await open('#/campaigns/c1')
+  expect(rowsBelow(page, 'Başarısız')).toEqual([[html, '2', '0'], ['Süre doldu', '3', '4']])
+  expect(rowsBelow(page, 'Sonucu belirsiz')).toEqual([['Süre doldu', '7', '0'], ['İzin yok', '0', '8']])
+  expect(page.findAll('tbody tr')).toHaveLength(6 + 4) // one for each status, no other reasons
+  expect(page.find('main img').exists()).toBe(false)
+})
+
+// GON-8, K-044
+test.each<{ name: string; sms: Partial<ChannelStats>; shown?: string }>([
+  { name: 'seconds', sms: { pending: 5, paused_seconds: 45 }, shown: '45 sn' },
+  { name: 'minutes', sms: { pending: 5, paused_seconds: 125 }, shown: '2 dk 5 sn' },
+  { name: 'only messages that a worker has taken are left', sms: { pending: 0, sending: 1, paused_seconds: 3 }, shown: '3 sn' },
+  { name: 'there is no pause', sms: { pending: 5 } },
+  { name: 'nothing is left to send', sms: { pending: 0, sent: 5, paused_seconds: 45 } },
+])('remaining time of a pause when $name', async ({ sms, shown }) => {
+  server.campaign = approved
+  server.stats = withSMS(sms)
+  const page = await open('#/campaigns/c1')
+  const notices = page.findAll('main .notice').map((notice) => notice.text())
+  expect(notices).toHaveLength(shown ? 1 : 0)
+  if (shown) {
+    expect(notices[0]).toContain('SMS gönderimi bekliyor')
+    expect(notices[0]).toContain(shown)
+    expect(notices[0]).not.toMatch(/durdu/i) // that is the status of another kind of campaign
+  }
+})
+
+test('the remaining time goes down, and the box is gone after the pause', async () => {
+  server.campaign = approved
+  server.stats = withSMS({ paused_seconds: 60 + 9 })
+  const page = await open('#/campaigns/c1')
+  expect(page.find('main .notice').text()).toContain('1 dk 9 sn')
+  server.stats = withSMS({ paused_seconds: 7 })
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(page.find('main .notice').text()).toContain('7 sn')
+  server.stats = withSMS({ paused_seconds: 0 })
+  await vi.advanceTimersByTimeAsync(2_000)
+  expect(page.find('main .notice').exists()).toBe(false)
+})
+
 const parts = [
   { part: 'campaign', url: '/api/campaigns/c1', shown: 'SMS metni' },
   { part: 'sending counts', url: '/api/campaigns/c1/stats', shown: '340' },
@@ -374,7 +524,7 @@ test.each(parts.flatMap((part) => failures.map((failure) => ({ ...part, ...failu
 )
 
 test.each(failures)('the whole page recovers when $failure at first', async ({ answer }) => {
-  server.list = () => [draft]
+  server.list = () => [inList(draft)]
   server.broken = { '/api/config': answer, '/api/campaigns': answer, '/api/campaigns/c1': answer }
   const page = await open('#/campaigns/c1')
   await vi.advanceTimersByTimeAsync(10_000)
@@ -701,7 +851,7 @@ test('each live text replaces the one before, as text, and nothing can be approv
 
 // ICR-9
 test('the draft is read as soon as its content is done', async () => {
-  server.list = () => [server.campaign]
+  server.list = () => [inList(server.campaign)]
   server.campaign = preparing
   const page = await open('#/campaigns/c1')
   await streams[0]!.send('content', smsSoFar('Yarım'))
@@ -985,6 +1135,21 @@ async function openWithoutConnection() {
   await vi.advanceTimersByTimeAsync(0)
   server.approve = approve
   return page
+}
+
+/** The running campaign with other numbers for SMS. */
+function withSMS(changes: Partial<ChannelStats>): Stats {
+  const [sms, email] = sending.channels
+  return { finished: false, channels: [{ ...sms!, ...changes }, email!] }
+}
+
+/** The reasons in the table below the row of a status. */
+function rowsBelow(page: Page, status: string) {
+  const labels = ['Sırada', 'Gönderiliyor', 'Gönderildi', 'Başarısız', 'İzin olmadığı için atlandı', 'Sonucu belirsiz']
+  const rows = page.findAll('tbody tr').map((row) => row.findAll('th, td').map((cell) => cell.text()))
+  const below = rows.slice(rows.findIndex(([label]) => label === status) + 1)
+  const end = below.findIndex(([label]) => labels.includes(label!))
+  return end < 0 ? below : below.slice(0, end)
 }
 
 /** Texts of the table cells with the sending counts. */

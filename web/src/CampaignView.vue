@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { approveCampaign, followContent, getCampaign, prepareCampaign, type ApiError, type Campaign, type Content } from './api'
 import CampaignContent from './CampaignContent.vue'
-import { channelLabels, statusLabels } from './labels'
+import { channelLabels, formatNumber, statusLabels } from './labels'
+import MessagePreview from './MessagePreview.vue'
 import SendingStatus from './SendingStatus.vue'
 
 const props = defineProps<{ id: string }>()
@@ -116,7 +117,7 @@ onUnmounted(() => {
 <template>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <article v-if="campaign">
-    <p class="status">{{ statusLabels[campaign.status] }}</p>
+    <p class="status"><span class="badge" :class="campaign.status">{{ statusLabels[campaign.status] }}</span></p>
     <blockquote>{{ campaign.request }}</blockquote>
     <div v-if="campaign.message" class="notice">
       <p>{{ campaign.message }}</p>
@@ -137,9 +138,9 @@ onUnmounted(() => {
         <li v-for="line in campaign.preview.description" :key="line">{{ line }}</li>
       </ul>
       <dl class="counts">
-        <div><dt>Toplam kişi</dt><dd>{{ campaign.preview.audience.total }}</dd></div>
-        <div><dt>SMS alacak</dt><dd>{{ campaign.preview.audience.sms }}</dd></div>
-        <div><dt>E-posta alacak</dt><dd>{{ campaign.preview.audience.email }}</dd></div>
+        <div><dt>Toplam kişi</dt><dd>{{ formatNumber(campaign.preview.audience.total) }}</dd></div>
+        <div><dt>SMS alacak</dt><dd>{{ formatNumber(campaign.preview.audience.sms) }}</dd></div>
+        <div><dt>E-posta alacak</dt><dd>{{ formatNumber(campaign.preview.audience.email) }}</dd></div>
       </dl>
       <p>Kanal: {{ campaign.preview.channels.map((c) => channelLabels[c]).join(' ve ') || 'seçili değil' }}</p>
       <p class="muted">Seçili kanallardan hiçbirine izni olmayanlar sayılmaz.</p>
@@ -157,10 +158,8 @@ onUnmounted(() => {
     />
     <section v-else-if="campaign.status === 'preparing'">
       <p class="muted">Hazırlanıyor…</p>
-      <div v-for="message in live?.messages" :key="message.channel" class="message">
-        <h3>{{ channelLabels[message.channel] }}</h3>
-        <p v-if="message.subject"><strong>{{ message.subject }}</strong></p>
-        <p class="body">{{ message.body }}</p>
+      <div class="previews">
+        <MessagePreview v-for="message in live?.messages" :key="message.channel" :message="message" />
       </div>
     </section>
 

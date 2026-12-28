@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { editCampaign, type ApiError, type Campaign, type CampaignEdit, type Channel, type Message } from './api'
 import { channelLabels } from './labels'
+import MessagePreview from './MessagePreview.vue'
 
 const props = defineProps<{
   campaign: Campaign
@@ -123,24 +124,23 @@ function length(message: Message & { subject: string }) {
 
     <template v-else>
       <p v-if="error && isDraft" class="error" role="alert">{{ error }}</p>
-      <div
-        v-for="message in content.messages"
-        :key="message.channel"
-        class="message"
-        :class="{ off: !isSelected(message.channel) }"
-      >
-        <h3>{{ channelLabels[message.channel] }}</h3>
-        <label v-if="isDraft" class="toggle">
-          <input
-            type="checkbox"
-            :checked="isSelected(message.channel)"
-            :disabled="disabled || saving"
-            @change="toggle(message.channel, $event)"
-          />
-          {{ channelLabels[message.channel] }} gönder
-        </label>
-        <p v-if="message.subject"><strong>{{ message.subject }}</strong></p>
-        <p class="body">{{ message.body }}</p>
+      <div class="previews">
+        <MessagePreview
+          v-for="message in content.messages"
+          :key="message.channel"
+          :message="message"
+          :class="{ off: !isSelected(message.channel) }"
+        >
+          <label v-if="isDraft" class="toggle">
+            <input
+              type="checkbox"
+              :checked="isSelected(message.channel)"
+              :disabled="disabled || saving"
+              @change="toggle(message.channel, $event)"
+            />
+            {{ channelLabels[message.channel] }} gönder
+          </label>
+        </MessagePreview>
       </div>
       <p class="muted">
         Adı kullanılamayan kişilere şöyle seslenilir: <strong>{{ content.salutation }}</strong>
