@@ -8,8 +8,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"smart-campaign-composer/internal/postgres"
 )
 
@@ -22,7 +20,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	pool, err := postgres.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}

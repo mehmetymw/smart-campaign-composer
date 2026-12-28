@@ -15,6 +15,8 @@ Bu belge sistemin nasıl çalışacağını anlatır. Ne yapacağı [requirement
 
 `api`, `worker`, `mockprovider` ve `setup` aynı Go modülünden çıkar. API ile worker yalnızca veritabanı üzerinden haberleşir (K-032).
 
+Her süreç PostgreSQL'e en fazla 10 bağlantı açar. Sınır çekirdek sayısına bağlı değildir (K-059).
+
 ## 2. Paketler
 
 | Paket | İşi | Import edebildiği iç paketler |
@@ -280,6 +282,7 @@ Sınır durumları: boş ad, yalnızca boşluktan oluşan ad, çok uzun ad, içi
 | Arayüz | Akış, yeniden bağlanma, eski sürüm uyarısı |
 
 - Testler ayrı bir Compose dosyası ve ayrı bir veritabanı kullanır, demo verisine dokunmaz.
+- Testlerdeki her havuz en fazla 4 bağlantı açar, aynı anda en fazla 2 paket test edilir (K-059).
 - Çift gönderim testi tekrarı key'e göre değil, kampanya ve adrese göre arar. Yoksa worker'ın iki farklı key üretmesi fark edilmezdi.
 - Hız sınırı testi birden fazla worker'la çalışır ve provider'daki varış zamanlarına bakar.
 - Bekleme süreleri testte kısaltılabilir. Tarayıcıyla uçtan uca test yazılmaz.

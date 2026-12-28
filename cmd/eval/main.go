@@ -88,6 +88,7 @@ func newDatabase(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		}
 	}
 	config.ConnConfig.Database = "eval"
+	config.MaxConns = postgres.MaxConns
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err

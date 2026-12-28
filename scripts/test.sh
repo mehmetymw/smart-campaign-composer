@@ -3,7 +3,8 @@
 status=0
 
 echo "== Go"
-go vet ./... && go test -race -count=1 ./... || status=1
+# Without -p, a machine with many CPUs tests all packages at once and runs out of PostgreSQL connections.
+go vet ./... && go test -race -count=1 -p 2 ./... || status=1
 
 echo "== Web"
 (cd web && node node_modules/vue-tsc/bin/vue-tsc.js --noEmit && node node_modules/vitest/vitest.mjs run) || status=1

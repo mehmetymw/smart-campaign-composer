@@ -14,6 +14,10 @@ import (
 	"smart-campaign-composer/internal/postgres"
 )
 
+// maxConns is small, because the tests of several packages share one server and some tests open a dozen
+// pools. It is also the smallest default of pgxpool.
+const maxConns = 4
+
 // New creates a migrated, empty database and drops it when the test ends.
 func New(t testing.TB) *pgxpool.Pool {
 	t.Helper()
@@ -31,6 +35,7 @@ func New(t testing.TB) *pgxpool.Pool {
 		t.Fatalf("parse TEST_DATABASE_URL: %v", err)
 	}
 	config.ConnConfig.Database = name
+	config.MaxConns = maxConns
 	pool, err := pgxpool.NewWithConfig(t.Context(), config)
 	if err != nil {
 		t.Fatalf("open test database: %v", err)

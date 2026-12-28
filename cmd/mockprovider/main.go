@@ -10,10 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"smart-campaign-composer/internal/mockprovider"
 	"smart-campaign-composer/internal/openfiles"
+	"smart-campaign-composer/internal/postgres"
 )
 
 const (
@@ -40,7 +39,7 @@ func run(ctx context.Context) error {
 	if err := mockprovider.CreateDatabase(ctx, url); err != nil {
 		return fmt.Errorf("create database: %w", err)
 	}
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := postgres.Open(ctx, url)
 	if err != nil {
 		return err
 	}

@@ -400,3 +400,11 @@ Yeni bir neden olmadan karar değiştirilmez. Değişirse eski kayıt silinmez: 
 
 **Karar:** Kampanya iptali eklenmeyecek.
 **Neden:** K-017 kararı temel akışın bitmesine bırakmıştı. Akış bitti ve kullanıcı iptalin kapsam dışı kalmasına karar verdi.
+
+## K-059 Veritabanı bağlantılarının sabit bir üst sınırı var
+2026-12-28 · Geçerli
+
+**Karar:** Her süreç en fazla 10, testlerdeki her havuz en fazla 4 bağlantı açar. `make test` aynı anda en fazla 2 paketi test eder.
+**Neden:** pgxpool'un varsayılan sınırı çekirdek sayısıyla büyür ve PostgreSQL 100 bağlantı kabul eder. 16 çekirdekte paralel test paketleri, 32 çekirdekte API, mock provider ve 3 worker bu sayıyı aşıp "too many clients" hatası aldı.
+**Bedeli:** API ve mock provider ile birlikte en fazla 7 worker çalışabilir. Daha fazlası için bu sınır veya PostgreSQL'inki değişmelidir.
+**Elenen:** PostgreSQL'in sınırını yükseltmek. Havuzlar çekirdekle büyüdükçe daha büyük makinede sorun geri gelirdi.
